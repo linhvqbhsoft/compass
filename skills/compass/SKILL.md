@@ -961,6 +961,7 @@ Các nhóm tách riêng vì đòi những việc khác nhau: viết test mới, 
 
 **Reporter phải in tên từng test.** Chỉ in tên **file** thì mọi ID biến mất và gate báo thiếu dù
 bạn đã viết đủ: `node --test` chạy sẵn, Vitest cần `--reporter=tap`, Jest cần `--verbose`.
+Jest 30 chạy dưới agent còn cần `--reporters=default`, đặt sau đường dẫn test.
 
 **Tên `describe` đứng trước vẫn được tính** (CP-124). `✔ Login page T-1-H1 adds an item` hay
 `✓ Suite: T-1-V1 …` là test của T-1: task id kèm ID được nhận ở giữa tên, sau khoảng trắng hay `:`.

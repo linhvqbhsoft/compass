@@ -37,6 +37,7 @@ test**, vì Compass đối chiếu test ID theo tên:
 | `node --test` | chạy sẵn |
 | Vitest | `vitest run --reporter=tap` |
 | Jest | `jest --verbose` |
+| Jest 30 trở lên, chạy dưới agent | `jest <đường dẫn test> --verbose --reporters=default` (đường dẫn đặt trước `--reporters`) |
 
 ## Task đầu tiên
 

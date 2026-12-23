@@ -342,6 +342,7 @@ test ID trong output:
 | `node --test` | chạy sẵn |
 | Vitest | `vitest run --reporter=tap` |
 | Jest | `jest --verbose` |
+| Jest 30 trở lên, chạy dưới agent | `jest <đường dẫn test> --verbose --reporters=default` (đường dẫn đặt trước `--reporters`) |
 
 ### Khi một ID khớp nhiều test
 

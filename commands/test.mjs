@@ -5,7 +5,7 @@ import { loadConfig } from '../lib/config.mjs';
 import { resolveReposForScope, reposForScope, repoDir, isInside } from '../lib/repos.mjs';
 import { parseSpec } from '../lib/spec-parser.mjs';
 import { runCommand } from '../lib/test-runner.mjs';
-import { extractRanIds, compareWithSpec, failedIds } from '../lib/test-parser.mjs';
+import { extractRanIds, compareWithSpec, failedIds, silentRunner } from '../lib/test-parser.mjs';
 import { recordSightings, RED_FIRST_TYPES, neverRed, parseExemptions, neverRedLines, LEGACY_NOTE, REJECTED_NOTE } from '../lib/red-first.mjs';
 import { writeGate } from '../lib/gate-store.mjs';
 import { hashFile, sha256 } from '../lib/hash.mjs';
@@ -309,7 +309,11 @@ function testOnce({ cwd, taskId, repo = null, gateRoot = null, repos = null }, n
     seenAnywhere / specIds.length < REPORTER_SUSPECT_RATIO;
 
   const hints = [];
-  if (reporterLikely) {
+  // Chỉ khi còn case thiếu: suite đỏ mà mọi ID đã lộ diện thì reporter không phải chuyện cần nói.
+  const silent = comparison.ok ? null : silentRunner(run.output);
+  if (silent) {
+    hints.push(...silentHints(silent));
+  } else if (reporterLikely) {
     hints.push(hint('Suite xanh nhưng gần như không ID nào lộ diện — thường là reporter không in tên từng test. Kiểm tra trước: chạy lệnh test rồi xem output có tên test không. Vitest cần --reporter=tap, Jest cần --verbose.'));
     hints.push(hint('Nếu output đã có tên test mà vẫn không khớp, thì đúng là còn thiếu test — xem hướng dẫn dưới.'));
   }
@@ -330,6 +334,18 @@ function testOnce({ cwd, taskId, repo = null, gateRoot = null, repos = null }, n
     output: redPrefix + [fail('test', lines), '', ...hints].join('\n'),
   };
 }
+
+// Lời khuyên khi runner chạy test mà không in tên từng test.
+const SILENT_HINTS = {
+  jest: [
+    'Jest chạy test nhưng không in dòng nào cho từng test, nên Compass không thấy ID. Từ bản 30, khi chạy dưới một agent mà config không khai "reporters", Jest dùng reporter rút gọn, kể cả khi có --verbose.',
+    'Thêm --verbose --reporters=default vào lệnh test, và đặt đường dẫn test TRƯỚC cờ đó: `jest src/x --verbose --reporters=default`. --reporters nuốt mọi tham số đứng sau nó. Hoặc khai "reporters": ["default"] trong config của Jest.',
+  ],
+  vitest: [
+    'Vitest chạy test nhưng không in dòng nào cho từng test, nên Compass không thấy ID. Thêm --reporter=verbose hoặc --reporter=tap vào lệnh test.',
+  ],
+};
+const silentHints = (runner) => SILENT_HINTS[runner].map((line) => hint(line));
 
 // ---------------------------------------------------------------- CP-123: `compass test <id> --only <ids>`
 //
@@ -419,6 +435,7 @@ export function testOnlyCommand({ cwd, taskId, only }) {
     exitCode = 1;
     return failed.has(id) ? `  ${id}: fail` : `  ${id}: không thấy trong output`;
   });
+  const silent = chosen.some((id) => !ran.has(id) && !failed.has(id)) ? silentRunner(output) : null;
   return {
     exitCode: missing.length ? 2 : exitCode,
     output: [
@@ -426,6 +443,7 @@ export function testOnlyCommand({ cwd, taskId, only }) {
       '',
       `compass test ${taskId} --only ${chosen.join(',')} — chạy riêng ${chosen.length} case, không ghi kết quả gate:`,
       ...verdicts,
+      ...(silent ? ['', ...silentHints(silent)] : []),
       ...(sighted.length ? [`Đã ghi lần đỏ (bằng chứng đỏ-trước): ${sighted.join(', ')}.`] : []),
       ...(red.rejected ? [`⚠ ${REJECTED_NOTE}`] : []),
       '',
