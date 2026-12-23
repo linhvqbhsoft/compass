@@ -345,6 +345,12 @@ test ID trong output:
 | Jest | `jest --verbose` |
 | Jest 30 trở lên, chạy dưới agent | `jest <đường dẫn test> --verbose --reporters=default` (đường dẫn đặt trước `--reporters`) |
 
+### Lệnh chỉ đúng với một task
+
+`testOnly` và `mutation` viết riêng cho một task thì đặt ở `.compass/<id>/config.json`. File đó đè lên config chung
+theo từng khóa, và chỉ cho task đó. `"mutation": { "link": ["node_modules"], … }` nối `node_modules` của repo vào
+worktree tạm, thay cho lệnh `ln -s` với đường dẫn của máy.
+
 ### File công cụ sinh ra làm gate cũ
 
 Index của công cụ tra code hay báo cáo do test ghi ra tự đổi giữa hai lệnh, và gate báo "code đã đổi". Khai chúng

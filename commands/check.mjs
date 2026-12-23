@@ -103,7 +103,8 @@ async function checkOnce({ cwd, taskId, only, fresh = false }) {
   const reuse = !fresh && !only;
   const CHUNG = ['spec', 'knowledge', 'secrets', 'review'];
 
-  const cfg = loadConfig(root);
+  // Đọc cả config riêng của task: nó hỏng thì dừng ngay, không để tới gate `mutation` mới báo.
+  const cfg = loadConfig(root, taskId);
   if (!cfg.ok) return { exitCode: 2, output: cfg.errors.join("\n") };
 
   // Repo khai mà chưa có trên máy, ngoài Phạm vi: bỏ qua và nói ra (CP-103, issue #6).

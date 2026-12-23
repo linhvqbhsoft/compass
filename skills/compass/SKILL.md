@@ -579,6 +579,9 @@ chỉ trên mẫu. Gate này (CP-109) đặt nhiều nhất một mutant trên m
 - **`test`** (bắt buộc): lệnh test **nhanh**, chỉ phủ phần code task đổi. Gate chạy nó một lần trên code
   chưa đổi rồi một lần cho mỗi mutant; chạy cả suite 6 phút cho 40 mutant là 4 giờ. `setup` chạy một lần
   trước baseline (cài dependency). `max` mặc định 40, `timeout` (giây, cho cả gate) mặc định 1200.
+- **`link`**: `["node_modules"]` nối thư mục git bỏ qua từ repo thật vào worktree tạm, để config không phải mang
+  đường dẫn của máy. Nối sau `setup` và bỏ qua thứ worktree đã có, nên `npm ci` trong `setup` không chạm bản thật.
+  Lệnh test ghi vào thư mục đó thì ghi vào bản thật. Thiếu đích thì gate đỏ.
 - **Dòng nào**: dòng thêm hay sửa trong diff của task, trừ file test (`test/`, `tests/`, `__tests__/`,
   `spec/`, tên có `.test.` hay `.spec.`), tài liệu (`.md`, `.json`, `.yml`, `.html`, `.css`…), dòng trống
   và dòng comment. Nhiều hơn `max` thì lấy `max` dòng rải đều theo thứ tự diff, lần nào cũng như nhau.
@@ -1012,6 +1015,19 @@ thật (chạy lại phải dựng dev server và trình duyệt, kể cả khi 
 dòng `ℹ Dùng lại …`. Sửa spec, hay sửa `config.json` ở chỗ không đụng lệnh, vì vậy không bắt chạy lại cả suite. Suite
 đỏ không bao giờ được dùng lại. Thứ mã băm không thấy đã đổi (database, dịch vụ ngoài, `node_modules`, bản Node) thì
 chạy `compass check <id> --fresh`. `compass test <id>` và `check --only=<gate>` luôn chạy thật.
+
+### Config riêng của một task
+
+`mutation.test` và `testOnly` thường chỉ đúng với task đang làm. Đặt chúng ở `.compass/<id>/config.json` thay cho
+`config.json` chung (issue #20):
+
+```json
+{ "repos": { "be": { "testOnly": "npx jest src/x -t \"{pattern}\"", "mutation": { "test": "npx jest src/x" } } } }
+```
+
+File này đè lên config chung theo từng khóa: `link` hay `max` không nêu thì lấy ở config chung. Chỉ `testOnly` và
+`mutation` đè được, ở gốc hay trong từng repo; khóa khác là lỗi, vì một task không tự nới được luật chung. Lệnh của
+gate `test` thì khai bằng dòng `Lệnh test:` trong spec. Sửa file này chỉ làm cũ bản ghi `mutation` của chính task đó.
 
 ### Chạy vài case trong vòng sửa: `test --only`
 

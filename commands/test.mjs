@@ -406,7 +406,7 @@ export function testOnlyCommand({ cwd, taskId, only }) {
   if (unknown.length) return usage(`ID không có trong spec của ${taskId}: ${unknown.join(', ')}. Spec có: ${specIds.join(', ')}`);
   const chosen = [...new Set(ids)];
 
-  const cfg = loadConfig(root);
+  const cfg = loadConfig(root, taskId);
   if (!cfg.ok) return usage(cfg.errors.join('\n'));
   let targets;
   if (cfg.config.repos === undefined) {

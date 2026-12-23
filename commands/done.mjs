@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { findRoot, specPath, configPath } from '../lib/paths.mjs';
+import { findRoot, specPath } from '../lib/paths.mjs';
 import { parseSpec } from '../lib/spec-parser.mjs';
 import { designWarning } from '../lib/design-evidence.mjs';
 import { rulesFor } from '../lib/task-types.mjs';
@@ -12,7 +12,7 @@ import {
 } from '../lib/gates.mjs';
 import { checkCommand } from './check.mjs';
 import { knowledgeCommand } from './knowledge.mjs';
-import { loadConfig } from '../lib/config.mjs';
+import { gateConfigHash, loadConfig } from '../lib/config.mjs';
 import { resolveReposForScope, reposForScope } from '../lib/repos.mjs';
 import { pendingLines } from '../lib/repo-conventions.mjs';
 
@@ -198,7 +198,6 @@ function doneVerdict({ cwd, taskId }) {
   // chạy `compass check` khi MỌI lỗi đều thuộc loại này. Gate máy cũ vì code hay config đổi, hay đỏ
   // trên code cũ, thì chạy lại được. Spec đổi, bản ghi bị sửa tay, review, ui, visual thì không.
   const currentSourceHash = taskSourceHash(root, taskId);
-  const currentConfigHash = hashFile(configPath(root));
   const CONFIG_DEPENDENT_GATES = ['test', 'secrets', 'preflight', 'mutation'];
   const rerunnable = new Set();
   const rerunGates = new Set();
@@ -206,7 +205,7 @@ function doneVerdict({ cwd, taskId }) {
     const g = parseSlot(slot).gate;
     if (!MACHINE_GATES.includes(g)) return false;
     return (SOURCE_DEPENDENT_GATES.includes(g) && Boolean(record.sourceHash) && record.sourceHash !== currentSourceHash)
-      || (CONFIG_DEPENDENT_GATES.includes(g) && Boolean(record.configHash) && record.configHash !== currentConfigHash);
+      || (CONFIG_DEPENDENT_GATES.includes(g) && Boolean(record.configHash) && record.configHash !== gateConfigHash(root, taskId, g));
   };
   // Gate knowledge đỏ vì file nguồn đổi từ lần sync cuối: `--sync` rồi chạy lại là đủ.
   const docsStale = (record, slot) => parseSlot(slot).gate === 'knowledge' && record.staleCount > 0;
@@ -399,7 +398,7 @@ function doneVerdict({ cwd, taskId }) {
       them(gate !== 'test'
         ? `Gate "${name}" không ghi lại config.json đã dùng — bản ghi từ phiên bản cũ. ${chayLai}`
         : `Gate "${name}" không ghi lại lệnh test đã dùng — bản ghi từ phiên bản cũ. ${chayLai}`, batBuocKhe(name));
-    } else if (record.configHash !== currentConfigHash) {
+    } else if (record.configHash !== gateConfigHash(root, taskId, gate)) {
       staleProblem(gate === 'preflight'
         ? `config.json đã đổi kể từ khi gate "${name}" chạy — lệnh preflight hay glob migrations có thể đã khác. ${chayLai}`
         : gate === 'mutation'
@@ -458,7 +457,7 @@ function doneVerdict({ cwd, taskId }) {
     closedAt: new Date().toISOString(),
     specHash: currentSpecHash,
     sourceHash: currentSourceHash,
-    configHash: currentConfigHash,
+    configHash: gateConfigHash(root, taskId, 'test'),
   });
 
   // Đếm gate thật sự đã đo. Gộp cả gate bỏ qua vào con số này là nói "6 gate đã

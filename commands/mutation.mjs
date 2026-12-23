@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { findRoot, specPath, configPath, validateTaskId } from '../lib/paths.mjs';
+import { findRoot, specPath, validateTaskId } from '../lib/paths.mjs';
 import { parseSpec } from '../lib/spec-parser.mjs';
-import { loadConfig } from '../lib/config.mjs';
+import { gateConfigHash, loadConfig } from '../lib/config.mjs';
 import { reposForGate, repoPathError } from '../lib/gates.mjs';
 import { reusableRecord, reuseNote, writeGate, repoEvidenceDir } from '../lib/gate-store.mjs';
 import { hashFile, sha256 } from '../lib/hash.mjs';
@@ -33,10 +33,10 @@ export function mutationCommand({ cwd, taskId, repo, gateRoot, reuse = false }) 
   const file = specPath(root, taskId);
   if (!existsSync(file)) return { exitCode: 2, output: `Không tìm thấy spec: ${file}` };
   const spec = parseSpec(readFileSync(file, 'utf8'));
-  const cfg = loadConfig(root);
+  const cfg = loadConfig(root, taskId);
   if (!cfg.ok) return { exitCode: 2, output: fail('mutation', cfg.errors) };
 
-  const scoped = reposForGate(root, spec.scope, repo ?? null);
+  const scoped = reposForGate(root, spec.scope, repo ?? null, taskId);
   if (!scoped.ok) return { exitCode: 2, output: fail('mutation', scoped.output.split('\n')) };
   const list = scoped.repos ?? [{ name: null, dir: root, config: cfg.config }];
 
@@ -80,7 +80,7 @@ function runOne({ root, taskId, r, diffOf, reuse }) {
   const hashes = {
     specHash: hashFile(specPath(root, taskId)),
     sourceHash: taskSourceHash(root, taskId),
-    configHash: hashFile(configPath(root)),
+    configHash: gateConfigHash(root, taskId, 'mutation'),
   };
   const record = (fields) => writeGate(root, taskId, {
     gate: 'mutation',
@@ -143,7 +143,7 @@ function runOne({ root, taskId, r, diffOf, reuse }) {
       // Cắt worktree khỏi repo của người dùng: lệnh test gọi `git branch` hay `git commit`
       // trong đó không được đổi ref nào. Git cũng không được đi lên khỏi thư mục tạm.
       rmSync(path.join(wt, '.git'), { force: true });
-      return runMutants({ wt, cwd: path.join(wt, sub), unit, picked, s, deadline: startedAt + s.timeout * 1000 });
+      return runMutants({ wt, cwd: path.join(wt, sub), repoDir: r.dir, unit, picked, s, deadline: startedAt + s.timeout * 1000 });
     });
   } catch (err) {
     return red([`Không dựng được worktree tạm: ${err.message}`]);
@@ -190,7 +190,28 @@ function report({ all, picked, mutants, save, note = null }) {
 const tailOf = (output) => output.replace(/\s+$/, '').split(/\r?\n/).slice(-TAIL).map((l) => `  ${l}`);
 const timedOut = (res) => typeof res.failure === 'string' && res.failure.startsWith('Hết giờ');
 
-function runMutants({ wt, cwd, unit, picked, s, deadline }) {
+// `mutation.link` (issue #20): worktree tạm không có thư mục git bỏ qua như `node_modules`, nên nối chúng từ
+// repo thật. Chạy sau `setup`, và bỏ qua đường dẫn worktree đã có: `npm ci` chạy qua một link sẽ xóa sạch
+// `node_modules` thật của người dùng. Worktree bị gỡ thì chỉ link mất, đích còn nguyên.
+function linkInto(cwd, repoDir, list) {
+  for (const raw of list) {
+    const rel = raw.replace(/\/$/, '');
+    const target = path.join(repoDir, rel);
+    const at = path.join(cwd, rel);
+    if (lstatSync(at, { throwIfNoEntry: false })) continue;
+    const stats = statSync(target, { throwIfNoEntry: false });
+    if (!stats) return `"mutation.link": không có ${rel} trong repo để nối vào worktree tạm. Cài dependency rồi chạy lại.`;
+    try {
+      mkdirSync(path.dirname(at), { recursive: true });
+      symlinkSync(target, at, stats.isDirectory() ? 'junction' : 'file');
+    } catch (err) {
+      return `"mutation.link": không nối được ${rel} vào worktree tạm: ${err.message}`;
+    }
+  }
+  return null;
+}
+
+function runMutants({ wt, cwd, repoDir, unit, picked, s, deadline }) {
   const left = () => deadline - Date.now();
   const env = { GIT_CEILING_DIRECTORIES: path.dirname(wt) };
   const exec = (command) => runCommand(command, cwd, { timeoutMs: Math.max(1, left()), env });
@@ -201,6 +222,8 @@ function runMutants({ wt, cwd, unit, picked, s, deadline }) {
       return { red: [`Lệnh setup đỏ (exit ${res.exitCode}${res.failure ? `, ${res.failure}` : ''}): ${s.setup}`, 'Không chạy baseline, không chạy mutant nào.', ...tailOf(res.output)] };
     }
   }
+  const unlinked = linkInto(cwd, repoDir, s.link);
+  if (unlinked) return { red: [unlinked, 'Không chạy baseline, không chạy mutant nào.'] };
   const baseline = exec(s.test);
   if (baseline.exitCode !== 0) {
     return {
