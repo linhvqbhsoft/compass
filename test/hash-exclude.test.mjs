@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { checkCommand } from '../commands/check.mjs';
@@ -9,6 +9,7 @@ import { doneCommand } from '../commands/done.mjs';
 import { testCommand } from '../commands/test.mjs';
 import { loadConfig } from '../lib/config.mjs';
 import { hashExcluder, hashExcludeErrors } from '../lib/hash-exclude.mjs';
+import { COMPASS_GITIGNORE } from '../lib/signature.mjs';
 import { excludedCount, sourceChangeText, taskSourceHash } from '../lib/task-hash.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -132,8 +133,19 @@ test('without a usable list, or for another hash, no file is named', () => {
   appendFileSync(path.join(root, 'be/a.js'), '// x\n');
   hash(root);
   assert.notEqual(sourceChangeText(root, 'T-1', before), '');
-  writeFileSync(path.join(root, '.compass/T-1/evidence/source-files.json.gz'), 'not gzip');
+  writeFileSync(path.join(root, '.compass/T-1/evidence/data/source-files.json.gz'), 'not gzip');
   assert.equal(sourceChangeText(root, 'T-1', before), '');
-  rmSync(path.join(root, '.compass/T-1/evidence/source-files.json.gz'));
+  rmSync(path.join(root, '.compass/T-1/evidence/data/source-files.json.gz'));
   assert.equal(sourceChangeText(root, 'T-1', before), '');
+});
+
+test('the list of files never enters git where evidence is committed', () => {
+  const root = workspace();
+  git(root, 'init', '-q');
+  put(root, '.compass/.gitignore', COMPASS_GITIGNORE);
+  testCommand({ cwd: root, taskId: 'T-1' });
+  assert.ok(existsSync(path.join(root, '.compass/T-1/evidence/data/source-files.json.gz')));
+  const seen = String(git(root, 'status', '--porcelain', '-uall', '--', '.compass'));
+  assert.match(seen, /evidence\/gate\.json/);
+  assert.doesNotMatch(seen, /source-files/);
 });
