@@ -7,7 +7,7 @@ import { parseSpec } from '../lib/spec-parser.mjs';
 import { runCommand } from '../lib/test-runner.mjs';
 import { extractRanIds, compareWithSpec, failedIds, silentRunner } from '../lib/test-parser.mjs';
 import { recordSightings, RED_FIRST_TYPES, neverRed, parseExemptions, neverRedLines, LEGACY_NOTE, REJECTED_NOTE } from '../lib/red-first.mjs';
-import { writeGate } from '../lib/gate-store.mjs';
+import { reusableRecord, reuseNote, writeGate } from '../lib/gate-store.mjs';
 import { hashFile, sha256 } from '../lib/hash.mjs';
 import { pass, fail, hint } from '../lib/report.mjs';
 import { taskSourceHash } from '../lib/task-hash.mjs';
@@ -23,7 +23,9 @@ export function testCommand(options) {
   return notes.length ? { ...result, output: [...notes.map((n) => `ℹ ${n}`), result.output].join('\n') } : result;
 }
 
-function testOnce({ cwd, taskId, repo = null, gateRoot = null, repos = null }, notes) {
+// `reuse`: `check` cho phép dùng lại output của lần chạy xanh trước khi code và lệnh không đổi. Gọi thẳng
+// `compass test` thì luôn chạy: người ta gõ nó để chạy test.
+function testOnce({ cwd, taskId, repo = null, gateRoot = null, repos = null, reuse = false }, notes) {
   if (!taskId) return { exitCode: 2, output: 'Thiếu task id.\nDùng: compass test <id>' };
 
   const validation = validateTaskId(taskId);
@@ -138,12 +140,16 @@ function testOnce({ cwd, taskId, repo = null, gateRoot = null, repos = null }, n
     ? danhSachRepo
     : [{ name: repo, dir: cwd, config: null }];
 
+  const lenhCua = (r) => (r.name === null ? null : (cfg.config.repos?.[r.name] ?? null))?.test ?? spec.testCommand ?? cfg.config.test;
+  const runKey = sha256(JSON.stringify(danhSach.map((r) => [r.name, lenhCua(r), path.relative(root, r.dir)])));
+  const saved = reuse ? savedRun(root, taskId, repo, runKey) : null;
+  if (saved) notes.push(reuseNote(saved.record, taskId, 'output test'));
+
   const phan = [];
   const daChay = [];
-  let run = null;
-  for (const r of danhSach) {
-    const cfgRepo = r.name === null ? null : (cfg.config.repos?.[r.name] ?? null);
-    const lenhR = cfgRepo?.test ?? spec.testCommand ?? cfg.config.test;
+  let run = saved ? saved.run : null;
+  for (const r of saved ? [] : danhSach) {
+    const lenhR = lenhCua(r);
     daChay.push({ cmd: lenhR, dir: r.dir });
     const ket = runCommand(lenhR, r.dir);
     phan.push(r.name === null ? ket.output : `# repo ${r.name}\n${ket.output}`);
@@ -156,7 +162,7 @@ function testOnce({ cwd, taskId, repo = null, gateRoot = null, repos = null }, n
     };
     if (ket.exitCode !== 0 || ket.failure !== null) break;
   }
-  run = { ...run, output: phan.join("\n") };
+  if (!saved) run = { ...run, output: phan.join("\n") };
   const lenh = danhSach.length === 1
     ? (danhSach[0].name === null ? (spec.testCommand ?? cfg.config.test) : `repo ${danhSach[0].name}`)
     : danhSach.map((r) => r.name).join(", ");
@@ -203,7 +209,9 @@ function testOnce({ cwd, taskId, repo = null, gateRoot = null, repos = null }, n
     suiteExitCode: run.exitCode,
     suiteFailure: run.failure,
     signal: run.signal,
-    startedAt: new Date(Date.now() - run.durationMs).toISOString(),
+    runKey,
+    startedAt: saved ? saved.record.startedAt : new Date(Date.now() - run.durationMs).toISOString(),
+    ...(saved ? { reusedAt: new Date().toISOString() } : {}),
     durationMs: run.durationMs,
     outputHash: sha256(run.output),
     outputFile: 'evidence/test.log',
@@ -333,6 +341,17 @@ function testOnce({ cwd, taskId, repo = null, gateRoot = null, repos = null }, n
     exitCode: 1,
     output: redPrefix + [fail('test', lines), '', ...hints].join('\n'),
   };
+}
+
+// Output của lần chạy trước, khi `reusableRecord` nhận nó, suite đã xanh, và log trên đĩa còn đúng là log đã
+// ký. Suite đỏ thì không bao giờ dùng lại: chạy lại một test đỏ là việc người ta đang chờ.
+function savedRun(root, taskId, repo, runKey) {
+  const record = reusableRecord(root, taskId, 'test', repo, runKey);
+  if (!record || record.suiteExitCode !== 0 || record.suiteFailure !== null) return null;
+  let output;
+  try { output = readFileSync(path.join(evidenceDir(root, taskId), 'test.log'), 'utf8'); } catch { return null; }
+  if (sha256(output) !== record.outputHash) return null;
+  return { record, run: { exitCode: 0, output, durationMs: record.durationMs, signal: null, failure: null } };
 }
 
 // Lời khuyên khi runner chạy test mà không in tên từng test.

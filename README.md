@@ -314,7 +314,8 @@ compass --version                     # in phiên bản đang cài
 compass status                        # đọc config, kiểm tra trước khi bắt đầu
 compass init T-001 --type=feature-s   # tạo spec skeleton
 compass spec T-001                    # gate: spec hợp lệ?
-compass check T-001                   # chạy mọi gate áp dụng
+compass check T-001                   # chạy mọi gate áp dụng; dùng lại test và mutation xanh khi code không đổi
+compass check T-001 --fresh           # chạy lại thật mọi gate
 compass done T-001                    # cổng cuối
 compass convention --draft            # soạn nháp conventions.md từ config và code
 compass convention --draft --repo=be  # soạn nháp convention riêng của repo be

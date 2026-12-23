@@ -1,0 +1,153 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { checkCommand } from '../commands/check.mjs';
+import { doneCommand } from '../commands/done.mjs';
+import { mutationCommand } from '../commands/mutation.mjs';
+import { testCommand } from '../commands/test.mjs';
+
+// `check` dùng lại output test và kết quả mutation khi code và lệnh không đổi. Mỗi lần lệnh chạy thật thì nó
+// ghi một dòng vào một file ngoài dự án, nên đếm được số lần chạy.
+
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+const put = (root, rel, text) => {
+  mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+  writeFileSync(path.join(root, rel), text);
+};
+const spec = (ids, head = '') => `# T-1: x\nLoại: fix\nPhạm vi: a.js\n${head}Xanh từ đầu: ${ids.join(', ')} — hồi quy\n\n## Mục tiêu\nMột.\n\n## Ràng buộc\nKhông.\n\n## Rủi ro hồi quy\nKhông.\n\n## Test cases\n| ID | Lớp | Mô tả | Kỳ vọng | Ưu tiên |\n|----|-----|-------|---------|---------|\n${ids.map((id) => `| ${id} | Happy | a | b | P0 |`).join('\n')}\n`;
+
+function project(config = {}) {
+  const root = mkdtempSync(path.join(tmpdir(), 'compass-reuse-'));
+  const log = path.join(mkdtempSync(path.join(tmpdir(), 'compass-reuse-log-')), 'runs');
+  git(root, 'init', '-q', '-b', 'main');
+  git(root, 'config', 'user.email', 't@example.com');
+  git(root, 'config', 'user.name', 'T');
+  put(root, '.gitignore', '.compass/\n.knowledge/\n');
+  put(root, 'a.js', 'export const gt = (a, b) => a;\n');
+  put(root, 'run.cjs', `const fs = require('fs');
+fs.appendFileSync(${JSON.stringify(log)}, process.argv[2] + '\\n');
+if (fs.existsSync('red')) { console.log('not ok 1 - T-1-H1 a'); process.exit(1); }
+for (const id of ['H1', 'H2', 'H3']) console.log('ok 1 - T-1-' + id + ' a');
+`);
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'base');
+  put(root, '.compass/config.json', JSON.stringify({ test: 'node run.cjs suite', ...config }));
+  put(root, '.compass/T-1/spec.md', spec(['H1', 'H2']));
+  const runs = (what) => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter((l) => l === what).length : 0);
+  return { root, runs };
+}
+const check = (root, extra = {}) => checkCommand({ cwd: root, taskId: 'T-1', ...extra });
+const gates = (root) => JSON.parse(readFileSync(path.join(root, '.compass/T-1/evidence/gate.json'), 'utf8'));
+
+test('a second check on the same code reuses the signed test output and says so', async () => {
+  const { root, runs } = project();
+  const first = await check(root);
+  assert.doesNotMatch(first.output, /Dùng lại/);
+  assert.equal(runs('suite'), 1, first.output);
+  const before = gates(root).test;
+  const second = await check(root);
+  assert.equal(second.exitCode, first.exitCode, second.output);
+  assert.equal(runs('suite'), 1);
+  assert.match(second.output, /Dùng lại output test .*--fresh/);
+  const after = gates(root).test;
+  assert.equal(after.startedAt, before.startedAt);
+  assert.ok(after.reusedAt);
+});
+
+test('--fresh, --only=test and compass test always run the suite', async () => {
+  const { root, runs } = project();
+  await check(root);
+  await check(root, { fresh: true });
+  assert.equal(runs('suite'), 2);
+  await check(root, { only: 'test' });
+  assert.equal(runs('suite'), 3);
+  testCommand({ cwd: root, taskId: 'T-1' });
+  assert.equal(runs('suite'), 4);
+});
+
+test('a changed spec is judged again on the saved output, without a new run', async () => {
+  const { root, runs } = project();
+  await check(root);
+  put(root, '.compass/T-1/spec.md', spec(['H1', 'H2', 'H3']));
+  const wider = await check(root);
+  assert.match(wider.output, /3\/3 test cases/);
+  put(root, '.compass/T-1/spec.md', spec(['H1', 'H2', 'H9']));
+  const missing = await check(root);
+  assert.equal(missing.exitCode, 1);
+  assert.match(missing.output, /H9/);
+  assert.equal(runs('suite'), 1);
+});
+
+test('a changed file, a changed command and a changed spec command each run the suite', async () => {
+  const { root, runs } = project();
+  await check(root);
+  appendFileSync(path.join(root, 'a.js'), '// x\n');
+  await check(root);
+  assert.equal(runs('suite'), 2);
+  put(root, '.compass/config.json', JSON.stringify({ test: 'node run.cjs other' }));
+  await check(root);
+  assert.equal(runs('other'), 1);
+  put(root, '.compass/T-1/spec.md', spec(['H1', 'H2'], 'Lệnh test: node run.cjs own\n'));
+  await check(root);
+  assert.equal(runs('own'), 1);
+});
+
+test('a config change that leaves the command alone reuses the run, and the record names the new config', async () => {
+  const { root, runs } = project();
+  await check(root);
+  put(root, '.compass/config.json', JSON.stringify({ test: 'node run.cjs suite', devUrlNote: 'x' }));
+  const r = await check(root);
+  assert.equal(runs('suite'), 1, r.output);
+  assert.doesNotMatch(doneCommand({ cwd: root, taskId: 'T-1' }).output, /Lệnh test đã đổi/);
+});
+
+test('a red suite is never reused', async () => {
+  const { root, runs } = project();
+  put(root, 'red', '');
+  await check(root);
+  await check(root);
+  assert.equal(runs('suite'), 2);
+});
+
+test('an edited log or an edited record is not reused', async () => {
+  const { root, runs } = project();
+  await check(root);
+  appendFileSync(path.join(root, '.compass/T-1/evidence/test.log'), 'ok 9 - T-1-H9 a\n');
+  await check(root);
+  assert.equal(runs('suite'), 2);
+  const g = gates(root);
+  g.test.durationMs += 1;
+  put(root, '.compass/T-1/evidence/gate.json', JSON.stringify(g));
+  await check(root);
+  assert.equal(runs('suite'), 3);
+});
+
+test('mutation reuses its result on the same code, and runs again when code, settings or mutants.json change', () => {
+  const mutation = (extra = {}) => ({ mutation: { test: 'node run.cjs mutant', ...extra } });
+  const { root, runs } = project(mutation());
+  put(root, 'a.js', 'export const gt = (a, b) => a > b;\n');
+  const run = (reuse = true) => mutationCommand({ cwd: root, taskId: 'T-1', reuse });
+  const first = run();
+  assert.equal(first.exitCode, 0, first.output);
+  assert.equal(runs('mutant'), 2, 'baseline và một mutant');
+  const again = run();
+  assert.equal(runs('mutant'), 2, again.output);
+  assert.match(again.output, /1 mutant: 0 bị giết, 1 sống/);
+  assert.match(again.output, /Dùng lại kết quả mutation/);
+  assert.deepEqual(gates(root).mutation.counts, { candidates: 1, mutants: 1, killed: 0, survived: 1, notRun: 0 });
+
+  run(false);
+  assert.equal(runs('mutant'), 4, 'gọi thẳng thì luôn chạy');
+  appendFileSync(path.join(root, '.compass/T-1/evidence/mutants.json'), ' ');
+  run();
+  assert.equal(runs('mutant'), 6, 'mutants.json bị sửa');
+  put(root, '.compass/config.json', JSON.stringify({ test: 'node run.cjs suite', ...mutation({ max: 3 }) }));
+  run();
+  assert.equal(runs('mutant'), 8, 'đổi mutation.max');
+  appendFileSync(path.join(root, 'a.js'), '// x\n');
+  run();
+  assert.equal(runs('mutant'), 10, 'đổi code');
+});

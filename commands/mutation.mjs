@@ -5,7 +5,7 @@ import { findRoot, specPath, configPath, validateTaskId } from '../lib/paths.mjs
 import { parseSpec } from '../lib/spec-parser.mjs';
 import { loadConfig } from '../lib/config.mjs';
 import { reposForGate, repoPathError } from '../lib/gates.mjs';
-import { writeGate, repoEvidenceDir } from '../lib/gate-store.mjs';
+import { reusableRecord, reuseNote, writeGate, repoEvidenceDir } from '../lib/gate-store.mjs';
 import { hashFile, sha256 } from '../lib/hash.mjs';
 import { taskSourceHash } from '../lib/task-hash.mjs';
 import { runCommand } from '../lib/test-runner.mjs';
@@ -23,7 +23,8 @@ const HET_GIO = 'hết thời gian';
 
 // `compass mutation <id>` (CP-109). Gọi từ `check` thì chạy đúng một repo; gọi thẳng thì đi
 // qua mọi repo trong phạm vi, như `preflight`.
-export function mutationCommand({ cwd, taskId, repo, gateRoot }) {
+// `reuse` như ở gate `test`: chỉ `check` bật nó.
+export function mutationCommand({ cwd, taskId, repo, gateRoot, reuse = false }) {
   if (!taskId) return { exitCode: 2, output: 'Thiếu task id.\nDùng: compass mutation <id>' };
   const validation = validateTaskId(taskId);
   if (!validation.ok) return { exitCode: 2, output: validation.reason };
@@ -52,7 +53,7 @@ export function mutationCommand({ cwd, taskId, repo, gateRoot }) {
   const outputs = [];
   let exitCode = 0;
   for (const r of list) {
-    const result = runOne({ root, taskId, r, diffOf });
+    const result = runOne({ root, taskId, r, diffOf, reuse });
     outputs.push(r.name === null || repo != null ? result.output : `[${r.name}] ${result.output}`);
     if (result.exitCode !== 0) { exitCode = result.exitCode; break; }
   }
@@ -72,7 +73,7 @@ const IDENTITY = {
 };
 const commitOf = (dir, tree) => git(dir, ['commit-tree', tree, '-m', 'compass mutation snapshot'], IDENTITY).trim();
 
-function runOne({ root, taskId, r, diffOf }) {
+function runOne({ root, taskId, r, diffOf, reuse }) {
   const startedAt = Date.now();
   // Băm trước khi đọc diff và chụp code: mutant chạy trên code lúc bắt đầu, và gate chạy hàng
   // phút trong khi người dùng vẫn sửa tiếp. Băm lúc kết thúc là đóng dấu cho code chưa ai đổi thử.
@@ -118,6 +119,14 @@ function runOne({ root, taskId, r, diffOf }) {
     return { exitCode: 0, output: pass('mutation', 'không có dòng code nào để đổi (chỉ test, tài liệu, comment, hay dòng không có toán tử)') };
   }
 
+  // Cùng code, cùng mutant, cùng lệnh thì cùng kết quả.
+  const runKey = sha256(JSON.stringify([s, picked]));
+  const saved = reuse ? savedMutants(root, taskId, r.name, runKey, dir) : null;
+  if (saved) return report({ all, picked, mutants: saved.mutants, note: reuseNote(saved.record, taskId, 'kết quả mutation'), save: (counts) => record({
+    exitCode: 0, declared: true, counts, runKey, mutantsHash: saved.record.mutantsHash, outputFile: saved.record.outputFile,
+    startedAt: saved.record.startedAt, durationMs: saved.record.durationMs, reusedAt: new Date().toISOString(),
+  }) });
+
   // Git chứa repo này, và ảnh chụp code của task trong git đó.
   const key = gitOf({ root, plan: d.plan, collected: d.collected, name: r.name }).prefix || '.';
   const units = unitsOf(root, d.plan, d.collected);
@@ -141,23 +150,41 @@ function runOne({ root, taskId, r, diffOf }) {
   }
   if (ran.red) return red(ran.red);
 
+  return report({ all, picked, mutants: ran.mutants, save: (counts) => {
+    const mutantsHash = writeMutants(ran.mutants);
+    record({ exitCode: 0, declared: true, counts, runKey, mutantsHash, outputFile: path.relative(path.join(root, '.compass', taskId), path.join(dir, MUTANTS_FILE)).split(path.sep).join('/') });
+  } });
+}
+
+// Mutant của lần chạy trước, khi bản ghi và `mutants.json` còn dùng được. Còn mutant chưa chạy (hết giờ) thì
+// chạy lại: lần sau có thể đủ giờ.
+function savedMutants(root, taskId, repo, runKey, dir) {
+  const record = reusableRecord(root, taskId, 'mutation', repo, runKey);
+  if (!record || record.exitCode !== 0 || !record.mutantsHash) return null;
+  let text;
+  try { text = readFileSync(path.join(dir, MUTANTS_FILE), 'utf8'); } catch { return null; }
+  if (sha256(text) !== record.mutantsHash) return null;
+  const { mutants } = JSON.parse(text);
+  return mutants.some((m) => m.result === 'not-run') ? null : { record, mutants };
+}
+
+function report({ all, picked, mutants, save, note = null }) {
   const counts = {
     candidates: all.length,
     mutants: picked.length,
-    killed: ran.mutants.filter((m) => m.result === 'killed').length,
-    survived: ran.mutants.filter((m) => m.result === 'survived').length,
-    notRun: ran.mutants.filter((m) => m.result === 'not-run').length,
+    killed: mutants.filter((m) => m.result === 'killed').length,
+    survived: mutants.filter((m) => m.result === 'survived').length,
+    notRun: mutants.filter((m) => m.result === 'not-run').length,
   };
-  const mutantsHash = writeMutants(ran.mutants);
-  record({ exitCode: 0, declared: true, counts, mutantsHash, outputFile: path.relative(path.join(root, '.compass', taskId), path.join(dir, MUTANTS_FILE)).split(path.sep).join('/') });
+  save(counts);
 
   const notes = [];
   if (all.length > picked.length) notes.push(`${all.length} dòng đổi được; chọn ${picked.length} rải đều theo "mutation.max".`);
-  const survived = ran.mutants.filter((m) => m.result === 'survived');
+  const survived = mutants.filter((m) => m.result === 'survived');
   if (survived.length) notes.push(`${survived.length} mutant sống vào brief vòng 1 để người soi xử lý: ${survived.map((m) => m.id).join(', ')}`);
-  for (const m of ran.mutants.filter((x) => x.result === 'not-run')) notes.push(`${m.id} ${m.file}:${m.line} chưa chạy: ${m.reason}`);
+  for (const m of mutants.filter((x) => x.result === 'not-run')) notes.push(`${m.id} ${m.file}:${m.line} chưa chạy: ${m.reason}`);
   const summary = `${counts.mutants} mutant: ${counts.killed} bị giết, ${counts.survived} sống${counts.notRun ? `, ${counts.notRun} chưa chạy` : ''}`;
-  return { exitCode: 0, output: [pass('mutation', summary), ...notes.map((n) => `ℹ ${n}`)].join('\n') };
+  return { exitCode: 0, output: [pass('mutation', summary), ...notes.map((n) => `ℹ ${n}`), ...(note ? [`ℹ ${note}`] : [])].join('\n') };
 }
 
 const tailOf = (output) => output.replace(/\s+$/, '').split(/\r?\n/).slice(-TAIL).map((l) => `  ${l}`);
