@@ -407,6 +407,10 @@ Hai loại việc: BUILD (`init` → `spec` → `check` → `done`) và điều 
 ```bash
 npm test           # suite chính, ~2.500 test; tự xóa các dự án tạm nó tạo ra
 npm run test:deep  # 17 test qua CLI thật trên examples/todo, ~115 giây
+
+# so tốc độ, độ đúng và chỗ chiếm đĩa với một bản khác; thêm --suite để đo cả `npm test`
+git worktree add --detach ../compass-base origin/main
+node bench/compare.mjs --base=../compass-base
 ```
 
 Suite sâu cần Playwright ở `examples/todo`; thiếu thì nó skip kèm hướng dẫn cài, không fail.
