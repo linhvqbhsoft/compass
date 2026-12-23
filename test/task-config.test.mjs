@@ -85,6 +85,16 @@ test('a task config cannot loosen a shared rule, name an unknown repo, or be bro
   }
 });
 
+test('a root key that a repo would ignore is refused, and names the repo', () => {
+  const own = { mutation: { max: 2 } };
+  const r = loadConfig(workspace({ repos: { be: { mutation: { test: 'be' } }, fe: {} } }, own), 'T-1');
+  assert.equal(r.ok, false);
+  assert.match(r.errors.join('\n'), /"mutation" ở gốc .*\(be\).*"repos"/);
+  // Không repo nào khai riêng, hay repo khai riêng một khóa khác, thì khóa ở gốc có tác dụng: nhận.
+  assert.equal(loadConfig(workspace({}, own), 'T-1').ok, true);
+  assert.equal(loadConfig(workspace({ repos: { be: { testOnly: 'x' }, fe: {} } }, own), 'T-1').ok, true);
+});
+
 test('a broken task config stops check, mutation and the brief, and leaves the other tasks alone', async () => {
   const root = workspace({}, { nope: 1 });
   assert.equal((await checkCommand({ cwd: root, taskId: 'T-1' })).exitCode, 2);
