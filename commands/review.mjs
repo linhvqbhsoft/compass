@@ -433,8 +433,10 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
     brief: briefFor(collected), id: idOf(collected), diffShown: collected.diff, hunks: null,
   });
   // `specDiff` (CP-125): có thì đây là vòng `spec-delta` — diff là diff hiện tại của task, không phải bản sửa.
-  // `codePending` (CP-125 F2): vòng spec-delta mà code cũng đổi từ vòng trước; phần code đó chưa ai soi.
-  const verifyTarget = (collected, { round, prev, priors, diff, files, snap, newRound, specDiff = null, codePending = false }) => {
+  // `taskDiff` (issue #17): spec và code cùng đổi, nên một vòng `delta` xét cả hai. `diff` là bản sửa, như vòng
+  // verify, còn `taskDiff` là diff hiện tại của task, để đối chiếu câu spec mới với phần code không đổi.
+  const verifyTarget = (collected, { round, prev, priors, diff, files, snap, newRound, specDiff = null, taskDiff = null }) => {
+    const kind = specDiff === null ? 'verify' : (taskDiff === null ? 'spec-delta' : 'delta');
     const open = openFindings(priors);
     const all = new Map(priors.flatMap((r) => r.findings).map((f) => [f.id, f]));
     const chains = new Map(open.map((f) => [f.id, chainOf(all, f.id)]));
@@ -445,16 +447,16 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
     const usedIds = [...all.keys()];
     const ctx = contextOf(collected).text;
     const history = specDiff === null ? '' : historyText(priors);
-    const deltaKey = specDiff === null ? '' : `\nspec-delta:\n${specDiff}\n${history}`;
+    const deltaKey = specDiff === null ? '' : `\nspec-delta:\n${specDiff}\n${history}${taskDiff === null ? '' : `\ntask:\n${taskDiff}`}`;
     const id = briefIdFor(specForBrief(), diff, `${ctx}${publicOf(collected)}${envOf(collected)}\nverify:${round}\n${openFindingsText(open, chains, relisted)}\n${usedIds.join(',')}${deltaKey}`);
     return {
-      ok: true, round, kind: specDiff === null ? 'verify' : 'spec-delta', priors, prev, newRound, snap, id, diffShown: diff, codePending,
-      hunks: specDiff === null ? parseHunks(diff) : null,
+      ok: true, round, kind, priors, prev, newRound, snap, id, diffShown: diff,
+      hunks: kind === 'spec-delta' ? null : parseHunks(diff),
       brief: buildVerifyBrief({
         taskId, round, spec: specForBrief(), diff, files, briefId: id, open, chains, relisted, usedIds,
         context: ctx, secretsPublic: publicOf(collected), environment: envOf(collected),
-        ...lensesOf(specDiff === null ? 'verify' : 'spec-delta', priors),
-        specDiff, history,
+        ...lensesOf(kind, priors),
+        specDiff, history, taskDiff,
         requirements: spec.sections.get(REQ_SECTION) ?? '',
         exemptions: exemptionsOf(),
       }),
@@ -483,21 +485,16 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
     // Sổ ghi đúng danh sách ảnh chụp đã băm. Ghi danh sách hẹp hơn thì lần sau một file
     // bản sửa đã gỡ lấy lại bản trong index, và vòng đã xanh tự mở lại.
     snap.files = union(last.files);
-    // Spec đổi phần yêu cầu sau vòng cuối (CP-125, issue #12): vòng `spec-delta` xét câu vừa đổi trên code
-    // hiện tại, thay cho làm lại từ vòng 1. Không tính vào giới hạn vòng 4: nó không sửa gì.
-    // Vòng này ghi ảnh chụp code của vòng trước, không phải code hiện tại (F2 vòng 1): nó chỉ xét câu spec,
-    // nên code đổi cùng lúc phải còn là "bản sửa" cho vòng verify sau soi.
-    if (specChanged) {
-      const kept = { ok: true, trees: last.snapshot, heads: last.heads, files: last.files };
-      const moved = fixDiff(units, last.snapshot, snap.trees, union(last.files));
-      return verifyTarget(collected, {
-        codePending: !moved.ok || moved.diff !== '',
-        round: last.round + 1, prev: last, priors: rounds, diff: collected.diff, files: collected.files, snap: kept, newRound: true,
-        specDiff: lineDiff(specChanged.from, specRequirementText(readFileSync(file, 'utf8'))),
-      });
-    }
     const delta = fixDiff(units, last.snapshot, snap.trees, union(last.files));
     if (!delta.ok) return { ok: false, exitCode: 2, reason: delta.reason };
+    // Spec đổi phần yêu cầu sau vòng cuối mà code giữ nguyên (CP-125, issue #12): vòng `spec-delta` xét câu vừa
+    // đổi trên code hiện tại, thay cho làm lại từ vòng 1. Không tính vào giới hạn vòng 4: nó không sửa gì.
+    const specDiff = specChanged ? lineDiff(specChanged.from, specRequirementText(readFileSync(file, 'utf8'))) : null;
+    if (specChanged && delta.diff === '') {
+      return verifyTarget(collected, {
+        round: last.round + 1, prev: last, priors: rounds, diff: collected.diff, files: collected.files, snap, newRound: true, specDiff,
+      });
+    }
     if (delta.diff === '') {
       // Code y như lúc vòng cuối được chấm: vòng đó vẫn là vòng hiện tại.
       if (!prevOfLast) return fullTarget(collected, snap);
@@ -511,6 +508,7 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
       if (!again.ok) return { ok: false, exitCode: 2, reason: again.reason };
       return verifyTarget(collected, {
         round: last.round, prev: prevOfLast, priors: rounds.slice(0, -1), diff: again.diff, files: again.files, snap, newRound: false,
+        ...(last.kind === 'delta' ? { specDiff: lineDiff(prevOfLast.specText ?? '', last.specText ?? ''), taskDiff: collected.diff } : {}),
       });
     }
     const round = last.round + 1;
@@ -529,7 +527,7 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
         ].join('\n'),
       };
     }
-    return verifyTarget(collected, { round, prev: last, priors: rounds, diff: delta.diff, files: delta.files, snap, newRound: true });
+    return verifyTarget(collected, { round, prev: last, priors: rounds, diff: delta.diff, files: delta.files, snap, newRound: true, ...(specDiff === null ? {} : { specDiff, taskDiff: collected.diff }) });
   };
 
   // Ba chỗ dựng brief, một hình dạng. Lệch một trường là brief "hiện tại" ở pha
@@ -719,7 +717,7 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
     // brief thay vì bắt soi lại. Chỉ khi đó: brief bị sửa tay hay đổi vì lý do khác vẫn mở lại như cũ.
     if (answersThisBrief && target.kind !== 'spec-delta') {
       const onDisk = readFileSync(briefFile, 'utf8');
-      if (onDisk !== wanted && /^# Review brief — .*\(spec đổi\)$/m.test(onDisk)) writeFileSync(briefFile, wanted);
+      if (onDisk !== wanted && /^# Review brief — .*\((?:spec đổi|spec đổi và bản sửa)\)$/m.test(onDisk)) writeFileSync(briefFile, wanted);
     }
     const briefIsCurrent = readFileSync(briefFile, 'utf8') === wanted;
 
@@ -744,6 +742,8 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
           fail('review', [
             target.kind === 'spec-delta'
               ? `Spec đổi sau vòng ${target.prev.round} — vòng ${target.round} xét phần spec vừa đổi và đang chờ findings.`
+              : target.kind === 'delta'
+              ? `Spec và code đã đổi sau vòng ${target.prev.round} — vòng ${target.round} xét phần spec vừa đổi và bản sửa, và đang chờ findings.`
               : `Code đã đổi sau vòng ${target.prev.round} — vòng ${target.round} chỉ kiểm tra bản sửa và đang chờ findings.`,
             `Đã sinh brief vòng ${target.round}: .compass/${taskId}/${BRIEF_FILE}`,
             // Người soi vòng mới quên đổi trường brief thì đọc được ngay ở đây (CP-106).
@@ -897,7 +897,7 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
 
     writeGate(root, taskId, {
       gate: 'review',
-      exitCode: blockingCount > 0 || target.codePending ? 1 : 0,
+      exitCode: blockingCount > 0 ? 1 : 0,
       checkedAt: new Date().toISOString(),
       specHash: hashFile(file),
       briefHash: existsSync(briefFile) ? hashFile(briefFile) : null,
@@ -929,7 +929,8 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
 
     const roundLabel = target.kind === 'full'
       ? `Vòng ${target.round} (soi toàn bộ).`
-      : target.kind === 'spec-delta' ? `Vòng ${target.round} (spec đổi).` : `Vòng ${target.round} (chỉ kiểm tra bản sửa).`;
+      : target.kind === 'spec-delta' ? `Vòng ${target.round} (spec đổi).`
+      : target.kind === 'delta' ? `Vòng ${target.round} (spec đổi và bản sửa).` : `Vòng ${target.round} (chỉ kiểm tra bản sửa).`;
     if (blockingCount > 0) {
       const lines = [roundLabel, `${blockingCount} finding chặn gate:`];
       if (rubric.toFix.length) lines.push('', `Cần sửa (${rubric.toFix.length}):`, ...rubric.toFix.map(show));
@@ -956,18 +957,6 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
       };
     }
 
-    // Vòng spec đổi xong mà code đổi cùng lúc chưa ai soi (F2): đỏ, và vòng sau soi phần đó như một bản sửa.
-    if (target.codePending) {
-      return {
-        exitCode: 1,
-        output: [
-          fail('review', [roundLabel, 'Phần spec đổi đã xong, nhưng code đổi cùng lúc với spec chưa ai soi.']),
-          ...notesAfter,
-          '',
-          hint(`Chạy lại: compass review ${taskId} — vòng sau soi phần code đó như một bản sửa.`),
-        ].join('\n'),
-      };
-    }
     const lines = [pass('review', findings.length === 0
       ? 'không có finding nào'
       : `${findings.length} finding, không cái nào chặn`), roundLabel];
@@ -1033,9 +1022,10 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
           : onlyContext
           ? 'Brief đã đổi dù spec và code của task không đổi: ngữ cảnh repo (convention, nơi gọi, tài liệu) hoặc mẫu brief của Compass đã khác.'
           : target.newRound && target.kind === 'spec-delta' ? `Spec đổi sau vòng ${target.prev.round} — vòng ${target.round} xét phần spec vừa đổi.`
+          : target.newRound && target.kind === 'delta' ? `Spec và code đã đổi sau vòng ${target.prev.round} — vòng ${target.round} xét phần spec vừa đổi và bản sửa.`
           : target.newRound ? `Code đã đổi sau vòng ${target.prev.round} — vòng ${target.round} chỉ kiểm tra bản sửa.`
           : stale ? 'Code hoặc spec đã đổi — brief cũ nói về bản cũ.' : 'Chưa ai soi diff này.',
-        target.kind === 'verify'
+        target.kind === 'verify' || target.kind === 'delta'
           ? `Brief vòng ${target.round}: .compass/${taskId}/${BRIEF_FILE}  (bản sửa, ${target.hunks.size} file)`
           : `Brief: .compass/${taskId}/${BRIEF_FILE}  (${collected.files.length} file, ${diffHash.slice(7, 15)})`,
       ];

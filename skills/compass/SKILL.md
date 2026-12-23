@@ -854,7 +854,7 @@ vòng verify: spec, diff từ ảnh chụp vòng trước tới nay, và các fi
   `feature-m` thêm `deploy`; `feature-l` dùng sáu lens. **Vòng verify chỉ đòi lens còn việc:** lens đã ghi
   một finding còn chờ sửa (`lensFile` sổ cái ghi) phải nộp file, và file đó xét đủ mười tiêu chí trên diff
   của bản sửa; lens khác không cần nộp, file cũ của chúng (trả lời brief một vòng đã chấm) bị bỏ qua. Không
-  còn finding chờ, finding chờ không rõ lens, vòng 1 và vòng `spec-delta` thì đòi mọi lens. Lens tên
+  còn finding chờ, finding chờ không rõ lens, vòng 1, vòng `spec-delta` và vòng `delta` thì đòi mọi lens. Lens tên
   `mutation` có thêm một mục trong brief vòng 1: chỉ dòng logic, tối đa 20 mutant, chạy bằng `mutation.test`
   của config, dừng sau 20 phút, mutant chưa chạy ghi thành `Info`. Đó là lời dặn cho người soi; phần máy đo
   vẫn là gate `mutation`.
@@ -883,8 +883,10 @@ dòng trống ở phần đầu thì không tính) thì brief vòng sau có diff
 "behaviour", "note": "…" }` (khai lens thì mỗi file lens một cái): câu đổi có làm đổi kết luận trước không,
 và code hiện tại có làm đúng câu mới không. Finding mới của vòng này chỉ có `"origin": "requirement-change"`.
 Không còn finding `fix` thì vòng xanh và sổ giữ mọi vòng cũ; có thì sửa rồi qua vòng verify như thường.
-Code cũng đổi cùng lúc với spec thì vòng `spec-delta` để gate đỏ dù không còn finding: phần code đó chưa ai
-soi, và lần `review` sau mở một vòng verify cho nó.
+**Spec và code cùng đổi thì một vòng xét cả hai** (vòng `delta`, issue #17), hiện là `vòng N (spec đổi và bản sửa)`.
+Brief có diff của spec, diff của bản sửa từ vòng trước, và diff của cả task để đối chiếu. Người soi ghi `"specDelta"`,
+đóng các finding đang chờ, và mở được mọi loại `origin` của vòng verify. Vòng này tính vào giới hạn vòng 4, vì nó soi
+một bản sửa, và đòi mọi lens. Vì vậy hãy sửa spec và code xong cả đợt rồi mới chạy `review`.
 Vòng `spec-delta` hiện là `vòng N (spec đổi)` và không tính vào giới hạn vòng 4. Mỗi vòng đã chấm ghi phần
 yêu cầu nó được chấm theo (`specText`, nằm trong phần sổ có ký).
 

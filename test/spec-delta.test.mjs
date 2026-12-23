@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { reviewCommand } from '../commands/review.mjs';
+import { specCommand } from '../commands/spec.mjs';
 import { readLedger, writeLedger, specKeyOf } from '../lib/review-ledger.mjs';
 import { specRequirementText } from '../lib/spec-parser.mjs';
 import { buildVerifyBrief } from '../lib/review-brief.mjs';
@@ -272,25 +273,115 @@ test('CP-125-EC2 a spec change after round 3 opens round 4 (spec đổi) without
   assert.match(capped.output, /Vòng soi tối đa: 4/);
 });
 
-test('CP-125-EC3 spec and code changed together: one delta brief whose diff is the current task diff', () => {
+// Issue #17: trước đây vòng này chỉ xét câu spec và để gate đỏ, rồi một vòng nữa mới soi code đổi cùng lúc.
+test('CP-125-EC3 spec and code changed together: one round covers the spec diff and the fix, and closes the gate', () => {
   const { root } = greenThenReworded();
   put(root, 'src/a.js', 'export const a = 7;\n');
   review(root);
   const b = brief(root);
-  assert.match(b, /spec đổi/);
-  assert.match(b, /^\+export const a = 7;$/m);
-  // Code đổi cùng lúc với spec không được lọt (F2): vòng spec đổi chỉ xét câu spec, nên vòng sau vẫn phải
-  // soi bản code đó như một bản sửa.
+  assert.match(b, /vòng 2 \(spec đổi và bản sửa\)/);
+  assert.match(b, /^\+Không đổi API công khai\.$/m);
+  // Bản sửa tính từ vòng trước, và diff của cả task để đối chiếu câu spec mới.
+  assert.match(b, /^-export const a = 2;\n\+export const a = 7;$/m);
+  assert.match(b, /^-export const a = 1;\n\+export const a = 7;$/m);
   submit(root, { specDelta: WORDING, closures: [] });
-  // Chấm vòng spec đổi xong mà code đổi cùng lúc chưa ai soi: gate review không được xanh (F2 vòng 2),
-  // vì `done` đọc bản ghi gate và sẽ đóng task trên code chưa soi.
   const graded = review(root);
-  assert.equal(graded.exitCode, 1, graded.output);
-  assert.match(graded.output, /code đổi cùng lúc với spec chưa ai soi/);
-  const next = review(root);
-  assert.equal(next.exitCode, 1, next.output);
-  assert.match(brief(root), /vòng 3 \(chỉ kiểm tra bản sửa\)/);
-  assert.match(brief(root), /^\+export const a = 7;$/m);
+  assert.equal(graded.exitCode, 0, graded.output);
+  assert.deepEqual(ledger(root).rounds.map((r) => r.kind), ['full', 'delta']);
+  // Chạy lại trên cùng code và spec: vẫn vòng đó, vẫn xanh.
+  const again = review(root);
+  assert.equal(again.exitCode, 0, again.output);
+  assert.equal(ledger(root).rounds.length, 2);
+});
+
+test('the merged round takes findings on the fix and on the new sentence, and still wants specDelta and closures', () => {
+  const t = makeTask();
+  review(t.root);
+  submit(t.root, { findings: [major('F1')] });
+  review(t.root);
+  t.spec({ constraint: 'Không đổi API công khai.' });
+  put(t.root, 'src/a.js', 'export const a = 3;\n');
+  review(t.root);
+  const closed = [{ id: 'F1', status: 'closed', rung: 'revert' }];
+  const answer = (doc) => { submit(t.root, doc); return review(t.root); };
+
+  let r = answer({ closures: closed });
+  assert.equal(r.exitCode, 2);
+  assert.match(r.output, /specDelta/);
+  r = answer({ specDelta: WORDING, closures: [] });
+  assert.equal(r.exitCode, 2);
+  assert.match(r.output, /F1 đang chờ sửa mà không có closure/);
+  r = answer({ specDelta: WORDING, closures: closed, findings: [major('F2', { origin: 'fix-induced', causedBy: 'F1', line: 99 })] });
+  assert.equal(r.exitCode, 2);
+  assert.match(r.output, /không nằm trong bản sửa/);
+  r = answer({ specDelta: { verdict: 'behaviour', note: 'n' }, closures: closed, findings: [
+    major('F2', { origin: 'fix-induced', causedBy: 'F1' }), major('F3', { origin: 'requirement-change' }), major('F4', { origin: 'missed', lens: 'matrix' }),
+  ] });
+  assert.equal(r.exitCode, 1, r.output);
+  assert.match(r.output, /Vòng 2 \(spec đổi và bản sửa\)/);
+  assert.match(r.output, /Cần sửa \(3\)/);
+
+  // Sửa tiếp mà spec giữ nguyên: vòng kiểm tra bản sửa như thường.
+  put(t.root, 'src/a.js', 'export const a = 4;\n');
+  review(t.root);
+  assert.match(brief(t.root), /vòng 3 \(chỉ kiểm tra bản sửa\)/);
+});
+
+test('the merged round counts toward the limit of three, since it reviews a fix', () => {
+  const t = greenThenReworded();
+  for (const [value, constraint] of [[3, 'Câu hai.'], [4, 'Câu ba.']]) {
+    t.spec({ constraint });
+    put(t.root, 'src/a.js', `export const a = ${value};\n`);
+    review(t.root);
+    submit(t.root, { specDelta: WORDING, closures: [] });
+    assert.equal(review(t.root).exitCode, 0);
+  }
+  t.spec({ constraint: 'Câu bốn.' });
+  put(t.root, 'src/a.js', 'export const a = 5;\n');
+  const r = review(t.root);
+  assert.equal(r.exitCode, 1);
+  assert.match(r.output, /Vòng soi tối đa: 4/);
+});
+
+test('with lenses, the merged round wants every lens and a specDelta in each file', () => {
+  const t = makeTask({ config: { reviewLenses: { 'feature-s': ['matrix', 'hostile'] } } });
+  review(t.root);
+  for (const lens of ['matrix', 'hostile']) lensFile(t.root, lens, { coverage: coverageFor(lens === 'matrix' ? { spec: { verdict: 'findings' } } : {}), findings: lens === 'matrix' ? [major('F1')] : [] });
+  assert.equal(review(t.root).exitCode, 1);
+  t.spec({ constraint: 'Không đổi API công khai.' });
+  put(t.root, 'src/a.js', 'export const a = 3;\n');
+  review(t.root);
+  const closures = [{ id: 'F1', status: 'closed', rung: 'revert' }];
+  lensFile(t.root, 'matrix', { coverage: coverageFor(), specDelta: WORDING, closures });
+  assert.match(review(t.root).output, /hostile/);
+  lensFile(t.root, 'hostile', { coverage: coverageFor(), closures: [] });
+  const missing = review(t.root);
+  assert.equal(missing.exitCode, 2, missing.output);
+  assert.match(missing.output, /hostile\.json.*specDelta/);
+  lensFile(t.root, 'hostile', { coverage: coverageFor(), specDelta: WORDING, closures: [] });
+  const r = review(t.root);
+  assert.equal(r.exitCode, 0, r.output);
+});
+
+test('spec and code both changed back: the round already graded is current again', () => {
+  const t = greenThenReworded();
+  put(t.root, 'src/a.js', 'export const a = 7;\n');
+  review(t.root);
+  t.spec();
+  put(t.root, 'src/a.js', 'export const a = 2;\n');
+  const r = review(t.root);
+  assert.equal(r.exitCode, 0, r.output);
+  assert.equal(ledger(t.root).rounds.length, 1);
+});
+
+test('compass spec says how much the spec grew since round 1, only past 30%, and never blocks on it', () => {
+  const t = greenThenReworded();
+  const spec = () => specCommand({ cwd: t.root, taskId: 'T-1' });
+  assert.equal(spec().exitCode, 0, spec().output);
+  assert.doesNotMatch(spec().output, /dài thêm/);
+  t.spec({ extra: ` ${'Ghi chú review. '.repeat(60)}` });
+  assert.equal(spec().exitCode, 0);
+  assert.match(spec().output, /Spec đã dài thêm \d+% so với vòng soi 1/);
 });
 
 test('CP-125-EC4 a spec changed back to the graded text needs no delta round', () => {
