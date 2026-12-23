@@ -405,7 +405,7 @@ Hai loại việc: BUILD (`init` → `spec` → `check` → `done`) và điều 
 ## Phát triển
 
 ```bash
-npm test           # suite chính, 1694 test, ~100 giây
+npm test           # suite chính, ~2.500 test; tự xóa các dự án tạm nó tạo ra
 npm run test:deep  # 17 test qua CLI thật trên examples/todo, ~115 giây
 ```
 
