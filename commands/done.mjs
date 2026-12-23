@@ -6,7 +6,7 @@ import { rulesFor } from '../lib/task-types.mjs';
 import { readGates, verifyAllGates, writeGate, parseSlot, slotFor } from '../lib/gate-store.mjs';
 import { hashFile } from '../lib/hash.mjs';
 import { pass, fail, hint } from '../lib/report.mjs';
-import { taskSourceHash } from '../lib/task-hash.mjs';
+import { excludedCount, sourceChangeText, taskSourceHash } from '../lib/task-hash.mjs';
 import {
   IMPLEMENTED_GATES, SOURCE_DEPENDENT_GATES, BROWSER_GATES, LY_DO_KHONG_DEVURL, PER_REPO_GATES, MACHINE_GATES,
 } from '../lib/gates.mjs';
@@ -362,6 +362,13 @@ function doneVerdict({ cwd, taskId }) {
   // thiếu trường là bản ghi cũ chứ không phải được miễn — cùng luật với
   // configHash, vì `record.sourceHash &&` sẽ âm thầm miễn trừ gate tương lai
   // nào quên ghi.
+  // Các gate thường cũ vì cùng một mã băm: nêu file một lần là đủ.
+  const said = new Set();
+  const changeText = (hash) => {
+    if (said.has(hash)) return '';
+    said.add(hash);
+    return sourceChangeText(root, taskId, hash);
+  };
   for (const name of soi) {
     const record = gates[name];
     // So phần gate, không so nguyên khe: `test@be` không nằm trong danh sách
@@ -370,7 +377,7 @@ function doneVerdict({ cwd, taskId }) {
     if (!record.sourceHash) {
       them(`Gate "${name}" không ghi lại mã nguồn đã kiểm tra — bản ghi từ phiên bản cũ. ${cachChayLai(name, taskId, batBuocKhe(name))}`, batBuocKhe(name));
     } else if (record.sourceHash !== currentSourceHash) {
-      staleProblem(`Code đã thay đổi sau khi gate "${name}" chạy — bằng chứng nói về bản cũ. ${cachChayLai(name, taskId, batBuocKhe(name))}`, name, batBuocKhe(name), record, true);
+      staleProblem(`Code đã thay đổi sau khi gate "${name}" chạy — bằng chứng nói về bản cũ.${changeText(record.sourceHash)} ${cachChayLai(name, taskId, batBuocKhe(name))}`, name, batBuocKhe(name), record, true);
     }
   }
 
@@ -465,6 +472,8 @@ function doneVerdict({ cwd, taskId }) {
   if (unimplemented.length) {
     lines.push(`Gate ${unimplemented.join(', ')} chưa xây dựng ở giai đoạn này và không được kiểm tra.`);
   }
+  const left = excludedCount(root, taskId);
+  if (left) lines.push(`ℹ ${left} file không nằm trong mã băm nguồn vì "hashExclude" trong config.json.`);
   lines.push('', `Task ${taskId} hoàn thành. Bằng chứng: .compass/${taskId}/evidence/`);
   lines.push(...conventionPending(root, phamVi, spec.scope), ...skipNotes(phamVi));
 

@@ -6,7 +6,7 @@ import { rulesFor } from '../lib/task-types.mjs';
 import { specCommand } from './spec.mjs';
 import { testCommand } from './test.mjs';
 import { info, hint } from '../lib/report.mjs';
-import { taskSourceHash, beginHashSession, endHashSession } from '../lib/task-hash.mjs';
+import { taskSourceHash, beginHashSession, endHashSession, sourceChangeText } from '../lib/task-hash.mjs';
 import { conventionCommand } from './convention.mjs';
 import { knowledgeCommand } from './knowledge.mjs';
 import { uiCommand } from './ui.mjs';
@@ -56,6 +56,7 @@ export async function checkCommand(args) {
       result.output,
       '',
       '✗ Code đã thay đổi trong lúc check chạy — bằng chứng các gate vừa ghi nói về bản cũ.',
+      ...[sourceChangeText(root, args.taskId, first).trim()].filter(Boolean).map((t) => `  ${t}`),
       '',
       hint(`Chạy lại: compass check ${args.taskId}`),
     ].join('\n'),

@@ -1094,7 +1094,19 @@ này thì task đang mở ở kiểu dự án đó cần chạy lại `compass c
   cho cả lượt: một lần lúc bắt đầu (mọi bản ghi của lượt dùng giá trị đó), một lần lúc cuối. Hai giá
   trị lệch nhau, chẳng hạn lệnh test tự sửa file, thì `check` đỏ và bảo chạy lại.
   Lệnh test hay build ghi ra file mà git không ignore (báo cáo, file sinh ra) thì lượt nào cũng đỏ ở
-  bước này: thêm các file đó vào `.gitignore`.
+  bước này: thêm các file đó vào `.gitignore`, hay khai vào `hashExclude`.
+
+**`hashExclude`: file công cụ hay test sinh ra** (issue #18). Ở gốc không có git thì không `.gitignore` nào che
+được index của một công cụ tra code hay thư mục cache, và chúng tự đổi giữa hai lệnh. Khai ở cấp gốc của
+`config.json`:
+
+```json
+"hashExclude": ["tool-index/", "**/report.md"]
+```
+
+Đường dẫn tính từ gốc Compass, theo glob `*` và `**`. File git đang theo dõi và file `.env` không bao giờ bị loại,
+dù mẫu có khớp, nên không giấu được code đã vào git. File mới chưa `git add` mà khớp mẫu thì bị loại: viết mẫu hẹp. `done` in số file bị loại. Khi gate cũ vì code đổi, Compass
+nêu tên file đã đổi từ lần gate chạy.
 
 `config.json` không nằm trong `sourceHash`: các gate chạy lệnh từ config đã có `configHash` riêng.
 Nâng cấp lên bản có CP-120 thì task đang mở trong git cần chạy thêm một lượt `compass check`, vì cách

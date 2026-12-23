@@ -344,6 +344,12 @@ test ID trong output:
 | Jest | `jest --verbose` |
 | Jest 30 trở lên, chạy dưới agent | `jest <đường dẫn test> --verbose --reporters=default` (đường dẫn đặt trước `--reporters`) |
 
+### File công cụ sinh ra làm gate cũ
+
+Index của công cụ tra code hay báo cáo do test ghi ra tự đổi giữa hai lệnh, và gate báo "code đã đổi". Khai chúng
+vào `"hashExclude": ["tool-index/", "**/report.md"]`, đường dẫn tính từ gốc. File git đang theo dõi và file `.env`
+không bao giờ bị loại.
+
 ### Khi một ID khớp nhiều test
 
 Spec nào cũng dùng `H1`, `V1`, `EC1`. Nhiều task chạy chung một suite thì các ID đó trùng
