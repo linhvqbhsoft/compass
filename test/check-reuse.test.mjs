@@ -87,7 +87,7 @@ test('an .env edited in place, or packages installed again, make check run the s
   put(root, 'node_modules/.package-lock.json', '{"a":1}');
   await check(root);
   let expected = 1;
-  const old = new Date(Date.now() - 60_000);
+  const old = new Date('2001-01-01T00:00:00Z');
   for (const change of [
     () => put(root, '.env', 'A=2'),
     () => put(root, 'node_modules/.package-lock.json', '{"a":2}'),
