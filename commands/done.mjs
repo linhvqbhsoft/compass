@@ -6,7 +6,7 @@ import { rulesFor } from '../lib/task-types.mjs';
 import { readGates, verifyAllGates, writeGate, parseSlot, slotFor } from '../lib/gate-store.mjs';
 import { hashFile } from '../lib/hash.mjs';
 import { pass, fail, hint } from '../lib/report.mjs';
-import { excludedCount, sourceChangeText, taskSourceHash } from '../lib/task-hash.mjs';
+import { excludedText, sourceChangeText, taskSourceHash } from '../lib/task-hash.mjs';
 import {
   IMPLEMENTED_GATES, SOURCE_DEPENDENT_GATES, BROWSER_GATES, LY_DO_KHONG_DEVURL, PER_REPO_GATES, MACHINE_GATES,
 } from '../lib/gates.mjs';
@@ -471,8 +471,8 @@ function doneVerdict({ cwd, taskId }) {
   if (unimplemented.length) {
     lines.push(`Gate ${unimplemented.join(', ')} chưa xây dựng ở giai đoạn này và không được kiểm tra.`);
   }
-  const left = excludedCount(root, taskId);
-  if (left) lines.push(`ℹ ${left} file không nằm trong mã băm nguồn vì "hashExclude" trong config.json.`);
+  const left = excludedText(root, taskId);
+  if (left) lines.push(`ℹ ${left}`);
   lines.push('', `Task ${taskId} hoàn thành. Bằng chứng: .compass/${taskId}/evidence/`);
   lines.push(...conventionPending(root, phamVi, spec.scope), ...skipNotes(phamVi));
 

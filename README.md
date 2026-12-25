@@ -354,8 +354,8 @@ worktree tạm, thay cho lệnh `ln -s` với đường dẫn của máy.
 ### File công cụ sinh ra làm gate cũ
 
 Index của công cụ tra code hay báo cáo do test ghi ra tự đổi giữa hai lệnh, và gate báo "code đã đổi". Khai chúng
-vào `"hashExclude": ["tool-index/", "**/report.md"]`, đường dẫn tính từ gốc. File git đang theo dõi và file `.env`
-không bao giờ bị loại.
+vào `"hashExclude": ["tool-index/", "**/report.md"]`, đường dẫn tính từ gốc. File git đang theo dõi, file trong
+Phạm vi của task và file `.env` không bao giờ bị loại. File sinh ra nằm trong Phạm vi thì thêm vào `.gitignore`.
 
 ### Khi một ID khớp nhiều test
 
