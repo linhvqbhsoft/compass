@@ -807,7 +807,8 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
             `Đã sinh brief mới: .compass/${taskId}/${BRIEF_FILE}`,
           ]),
           '',
-          hint(`Xóa ${answerPath} rồi đưa brief mới cho một agent khác soi lại.`),
+          hint(`Xóa ${answerPath}${delta ? '.' : ' rồi đưa brief mới cho một agent khác soi lại.'}`),
+          ...(delta ? [deltaHint(needed)] : []),
         ].join('\n'),
       };
     }
@@ -839,7 +840,8 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
             'Code và spec không đổi. Findings này chép từ task khác, hoặc còn lại từ lần soi trước.',
           ]),
           '',
-          hint(`Xóa ${answerPath} rồi đưa brief hiện có cho một agent khác soi.`),
+          hint(`Xóa ${answerPath}${delta ? '.' : ' rồi đưa brief hiện có cho một agent khác soi.'}`),
+          ...(delta ? [deltaHint(needed)] : []),
         ].join('\n'),
       };
     }

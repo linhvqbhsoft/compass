@@ -408,6 +408,7 @@ test('code changed after both reviewers answered: the gate says the findings are
   const r = review(root);
   assert.equal(r.exitCode, 1, r.output);
   assert.match(r.output, /findings hiện có nói về bản cũ/);
+  assert.match(r.output, /hai agent KHÁC nhau.*findings\/spec\.json, .*findings\/fix\.json/);
   submitPair(root);
   assert.equal(review(root).exitCode, 0);
 });

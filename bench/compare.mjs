@@ -132,7 +132,7 @@ function repeat() {
     const few = seconds > 5 ? Math.min(PAIRS, 2) : PAIRS;
     const cases = [
       ['lần đầu, chưa có bằng chứng nào', (v) => rmSync(path.join(p[v].root, '.compass/B-1/evidence'), { recursive: true, force: true }), few],
-      ['sửa một câu spec', (v) => editSpec(p[v].root, 'B-1'), PAIRS],
+      ['sửa một câu spec', (v) => editSpec(p[v].root, 'B-1'), few],
       ['sửa một dòng code', (v, i) => put(p[v].root, 'a.js', `export const f = (a, b) => a > b + ${i + 1};\n`), few],
     ];
     for (const [what, prepare, n] of cases) {
@@ -179,36 +179,45 @@ function real() {
   table('2. Suite thật: repo Compass ở bản cũ, ba file test của nó và 3 mutant', ['Trước khi `check`', 'Bản cũ', 'Bản mới', 'Nhanh hơn', 'Cùng phán quyết'], rows, passed ? '' : 'Suite này đỏ trên máy đang đo, nên bản mới chạy lại nó như bản cũ: số ở bảng này không nói về việc dùng lại.');
 }
 
+// Trừ dòng đầu, mọi dòng đều sửa kèm một câu spec: đó là lúc bản mới được phép dùng lại, nên chỉ thứ đang thử quyết định.
 function safety() {
-  const log = (root) => path.join(root, '.compass/B-1/evidence/test.log');
-  const gate = (root) => path.join(root, '.compass/B-1/evidence/gate.json');
+  const evidence = (root, name) => path.join(root, '.compass/B-1/evidence', name);
   const cases = [
-    ['không đổi gì', () => {}, 0],
-    ['chỉ sửa spec', (root) => editSpec(root, 'B-1'), 0],
-    ['sửa code của task', (root) => put(root, 'a.js', 'export const f = (a, b) => a < b;\n'), 1],
-    ['thêm một file chưa commit', (root) => put(root, 'new.js', 'export {};\n'), 1],
-    ['đổi lệnh test', (root) => put(root, '.compass/config.json', { test: 'node suite.cjs suite 0.01' }), 1],
-    ['sửa tay `test.log`', (root) => appendFileSync(log(root), 'ok 1 - B-1-H9 x\n'), 1],
-    ['sửa tay `gate.json`', (root) => writeFileSync(gate(root), readFileSync(gate(root), 'utf8').replace(/("durationMs": ?)(\d+)/g, '$199')), 1],
-    ['xóa `test.log`', (root) => rmSync(log(root)), 1],
-    ['suite lần trước đỏ', () => {}, 1, true],
-    ['`--fresh`', () => {}, 1, false, ['--fresh']],
+    { what: 'không đổi gì', run: 1, spec: false },
+    { what: 'chỉ sửa spec', run: 0 },
+    { what: 'sửa code của task', run: 1, change: (root) => put(root, 'a.js', 'export const f = (a, b) => a < b;\n') },
+    { what: 'thêm một file chưa commit', run: 1, change: (root) => put(root, 'new.js', 'export {};\n') },
+    { what: 'sửa code mới trong Phạm vi, chưa commit, khớp `hashExclude`', run: 1, config: { hashExclude: ['**/gen/'] }, scope: 'src/', first: (root) => put(root, 'src/gen/n.js', 'export const n = 1;\n'), change: (root) => put(root, 'src/gen/n.js', 'export const n = 2;\n') },
+    { what: 'sửa `.env`, cỡ giữ nguyên', run: 1, first: (root) => put(root, '.env', 'A=1'), change: (root) => put(root, '.env', 'A=2') },
+    { what: 'cài lại gói npm', run: 1, first: (root) => put(root, 'node_modules/.package-lock.json', '{"a":1}'), change: (root) => put(root, 'node_modules/.package-lock.json', '{"a":2}') },
+    { what: 'đổi lệnh test', run: 1, change: (root) => put(root, '.compass/config.json', { test: 'node suite.cjs suite 0.01' }) },
+    { what: 'sửa tay `test.log`', run: 1, change: (root) => appendFileSync(evidence(root, 'test.log'), 'ok 1 - B-1-H9 x\n') },
+    { what: 'sửa tay `gate.json`', run: 1, change: (root) => writeFileSync(evidence(root, 'gate.json'), readFileSync(evidence(root, 'gate.json'), 'utf8').replace(/("durationMs": ?)(\d+)/g, '$199')) },
+    { what: 'xóa `test.log`', run: 1, change: (root) => rmSync(evidence(root, 'test.log')) },
+    { what: 'suite lần trước đỏ', run: 1, first: (root) => put(root, 'red', '') },
+    { what: '`--fresh`', run: 1, more: ['--fresh'] },
+    { what: 'sửa một file git bỏ qua', run: 0, limit: true, first: (root) => put(root, 'ignored/data.json', '1'), change: (root) => put(root, 'ignored/data.json', '2') },
   ];
   raw.safety = [];
   const rows = [];
-  cases.forEach(([what, change, expected, red = false, more = []], i) => {
+  cases.forEach(({ what, run: expected, spec: alsoSpec = true, config, scope, first = () => {}, change = () => {}, more = [], limit = false }, i) => {
     progress(`safety: ${what}`);
     const p = sample(`safety-${i}`, { seconds: 0 });
-    if (red) put(p.root, 'red', '');
+    put(p.root, '.gitignore', '.compass/\n.knowledge/\n.env\nnode_modules/\nignored/\n');
+    if (config) put(p.root, '.compass/config.json', { test: 'node suite.cjs suite 0', ...config });
+    if (scope) put(p.root, '.compass/B-1/spec.md', spec('B-1', scope, ['H1', 'H2']));
+    first(p.root);
     p.check('head');
+    if (alsoSpec) editSpec(p.root, 'B-1');
     change(p.root);
     const before = p.runs();
     const r = p.check('head', ...more);
     const ran = p.runs() - before;
     raw.safety.push({ what, expected, ran, exit: r.exit });
-    rows.push([what, expected ? 'chạy thật' : 'dùng lại', ran ? 'chạy thật' : 'dùng lại', ran === expected ? '✓' : '✗ SAI']);
+    const name = (n) => (n ? 'chạy thật' : 'dùng lại');
+    rows.push([what, limit ? 'không thấy được' : name(expected), name(ran), ran !== expected ? '✗ SAI' : limit ? 'giới hạn: cần `--fresh`' : '✓']);
   });
-  table('3. Khi nào bản mới dùng lại, khi nào chạy thật', ['Giữa hai lần `check`', 'Phải', 'Đã', ''], rows, 'Đếm bằng số lần suite thật sự được gọi, không theo lời Compass in ra.');
+  table('3. Khi nào bản mới dùng lại, khi nào chạy thật', ['Giữa hai lần `check`', 'Phải', 'Đã', ''], rows, 'Từ dòng thứ ba trở đi đều sửa kèm một câu spec. Đếm bằng số lần suite thật sự được gọi, không theo lời Compass in ra.');
 }
 
 // Gốc nhiều repo không có git, như một workspace: file công cụ sinh ra nằm ở gốc, ngoài mọi repo.
@@ -272,12 +281,15 @@ function rounds() {
     const { root } = sample(`rounds-${v}`, { seconds: 0 });
     const dir = path.join(root, '.compass/B-1');
     const review = () => cli(v, root, ['review', 'B-1']);
-    // Trả lời brief như một người soi không thấy gì, và đếm số brief phải trả lời tới khi gate xanh.
+    // Trả lời brief như người soi không thấy gì, và đếm số lượt phải chờ (mỗi brief một lượt) cùng số agent. Brief nêu
+    // file nào trong `findings/` thì mỗi file là một agent, chạy song song. Nộp từng file, để thấy nộp thiếu thì đỏ.
     // Đếm theo mã brief: có bản cần gọi `review` thêm một lần mới sinh brief kế, và brief cũ không tính hai lần.
     const untilGreen = () => {
       const answered = new Set();
+      let agents = 0;
+      let early = false;
       for (let tries = 0; tries < 8; tries += 1) {
-        if (review().exit === 0) return answered.size;
+        if (review().exit === 0) return { rounds: answered.size, agents, early };
         const brief = readFileSync(path.join(dir, 'review-brief.md'), 'utf8');
         const id = /"brief": "([^"]+)"/.exec(brief)[1];
         if (answered.has(id)) continue;
@@ -285,9 +297,14 @@ function rounds() {
         const answer = { brief: id, coverage: {}, closures: [], findings: [] };
         for (const m of brief.matchAll(/"(?!specDelta)([\w-]+)": \{ "verdict": /g)) answer.coverage[m[1]] = { verdict: 'clean', note: 'đã đọc a.js' };
         if (brief.includes('"specDelta"')) answer.specDelta = { verdict: 'wording', note: 'câu thêm' };
-        put(root, '.compass/B-1/evidence/findings.json', answer);
+        const files = [...new Set([...brief.matchAll(/^- `\.compass\/B-1\/(evidence\/findings\/[\w-]+\.json)`/gm)].map((m) => m[1]))];
+        agents += files.length || 1;
+        (files.length ? files : ['evidence/findings.json']).forEach((file, i) => {
+          if (i > 0 && review().exit === 0) early = true;
+          put(root, `.compass/B-1/${file}`, answer);
+        });
       }
-      return 'chưa xanh';
+      throw new Error('gate review không xanh sau 8 lượt');
     };
     cli(v, root, ['check', 'B-1']);
     const first = untilGreen();
@@ -297,10 +314,12 @@ function rounds() {
     got[v] = { first, both: untilGreen() };
   }
   raw.rounds = got;
-  table('6. Số lượt soi để gate `review` xanh', ['', 'Bản cũ', 'Bản mới'], [
-    ['Vòng đầu', String(got.base.first), String(got.head.first)],
-    ['Sau đó sửa cả spec lẫn code', String(got.base.both), String(got.head.both)],
-  ]);
+  const show = (x) => `${x.rounds} lượt, ${x.agents} agent`;
+  table('6. Số lượt phải chờ và số agent để gate `review` xanh', ['', 'Bản cũ', 'Bản mới'], [
+    ['Vòng đầu', show(got.base.first), show(got.head.first)],
+    ['Sau đó sửa cả spec lẫn code', show(got.base.both), show(got.head.both)],
+    ['Lượt cần hai agent mà mới có một file: gate xanh?', '—', got.head.both.early ? 'CÓ, SAI' : 'không'],
+  ], 'Agent trong cùng một lượt chạy song song, không thấy kết quả của nhau.');
 }
 
 function memory() {
@@ -352,4 +371,4 @@ if (want('rounds')) rounds();
 const space = [...(want('memory') ? memory() : []), ...(args.suite ? suite() : [])];
 if (space.length) table('7. Bộ nhớ và ổ đĩa', ['', 'Bản cũ', 'Bản mới'], space);
 if (typeof args.json === 'string') writeFileSync(args.json, `${JSON.stringify(raw, null, 2)}\n`);
-if (raw.safety?.some((c) => c.ran !== c.expected)) process.exitCode = 1;
+if (raw.safety?.some((c) => c.ran !== c.expected) || raw.rounds?.head.both.early) process.exitCode = 1;
