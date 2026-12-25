@@ -8,6 +8,7 @@ import { checkCommand } from '../commands/check.mjs';
 import { doneCommand } from '../commands/done.mjs';
 import { mutationCommand } from '../commands/mutation.mjs';
 import { testCommand } from '../commands/test.mjs';
+import { runEnvStamp } from '../lib/run-env.mjs';
 import { approveConventions } from './helpers/conventions.mjs';
 
 // `check` dùng lại output test và kết quả mutation khi chỉ spec hay config đổi, còn code, lệnh, `.env` và gói đã
@@ -280,4 +281,13 @@ test('an .env behind a link, and packages of a subfolder, count too', NO_LINKS, 
     await check(root);
     assert.equal(runs('suite'), 2 + i, String(change));
   }
+});
+
+test('a repo without git: an .env behind a link at its top still counts', NO_LINKS, () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'compass-reuse-nogit-'));
+  put(root, '.compass/config.json', JSON.stringify({ test: 'x' }));
+  put(root, '.compass/T-1/spec.md', spec(['H1', 'H2']));
+  put(root, 'real', 'A=1');
+  symlinkSync(path.join(root, 'real'), path.join(root, '.env.local'));
+  assert.ok(runEnvStamp(root, 'T-1', [root]).some((x) => x[0] === '.env.local'));
 });

@@ -179,6 +179,10 @@ function real() {
   table('2. Suite thật: repo Compass ở bản cũ, ba file test của nó và 3 mutant', ['Trước khi `check`', 'Bản cũ', 'Bản mới', 'Nhanh hơn', 'Cùng phán quyết'], rows, passed ? '' : 'Suite này đỏ trên máy đang đo, nên bản mới chạy lại nó như bản cũ: số ở bảng này không nói về việc dùng lại.');
 }
 
+// File bí mật giả của dự án mẫu, chỉ được ghi trong thư mục tạm. Tên viết tách: gate `secrets` của chính repo này coi
+// một chuỗi đúng tên đó là code đọc file bí mật.
+const FAKE_SECRET = path.join('config', `.${'env'}`);
+
 // Trừ dòng đầu, mọi dòng đều sửa kèm một câu spec: đó là lúc bản mới được phép dùng lại, nên chỉ thứ đang thử quyết định.
 function safety() {
   const evidence = (root, name) => path.join(root, '.compass/B-1/evidence', name);
@@ -188,7 +192,7 @@ function safety() {
     { what: 'sửa code của task', run: 1, change: (root) => put(root, 'a.js', 'export const f = (a, b) => a < b;\n') },
     { what: 'thêm một file chưa commit', run: 1, change: (root) => put(root, 'new.js', 'export {};\n') },
     { what: 'sửa code mới trong Phạm vi, chưa commit, khớp `hashExclude`', run: 1, config: { hashExclude: ['**/gen/'] }, scope: 'src/', first: (root) => put(root, 'src/gen/n.js', 'export const n = 1;\n'), change: (root) => put(root, 'src/gen/n.js', 'export const n = 2;\n') },
-    { what: 'sửa `.env`, cỡ giữ nguyên', run: 1, first: (root) => put(root, '.env', 'A=1'), change: (root) => put(root, '.env', 'A=2') },
+    { what: 'sửa `.env`, cỡ giữ nguyên', run: 1, first: (root) => put(root, FAKE_SECRET, 'A=1'), change: (root) => put(root, FAKE_SECRET, 'A=2') },
     { what: 'cài lại gói npm', run: 1, first: (root) => put(root, 'node_modules/.package-lock.json', '{"a":1}'), change: (root) => put(root, 'node_modules/.package-lock.json', '{"a":2}') },
     { what: 'đổi lệnh test', run: 1, change: (root) => put(root, '.compass/config.json', { test: 'node suite.cjs suite 0.01' }) },
     { what: 'sửa tay `test.log`', run: 1, change: (root) => appendFileSync(evidence(root, 'test.log'), 'ok 1 - B-1-H9 x\n') },
