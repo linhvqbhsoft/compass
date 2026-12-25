@@ -886,7 +886,13 @@ Không còn finding `fix` thì vòng xanh và sổ giữ mọi vòng cũ; có th
 **Spec và code cùng đổi thì một vòng xét cả hai** (vòng `delta`, issue #17), hiện là `vòng N (spec đổi và bản sửa)`.
 Brief có diff của spec, diff của bản sửa từ vòng trước, và diff của cả task để đối chiếu. Người soi ghi `"specDelta"`,
 đóng các finding đang chờ, và mở được mọi loại `origin` của vòng verify. Vòng này tính vào giới hạn vòng 4, vì nó soi
-một bản sửa, và đòi mọi lens. Vì vậy hãy sửa spec và code xong cả đợt rồi mới chạy `review`.
+một bản sửa. Vì vậy hãy sửa spec và code xong cả đợt rồi mới chạy `review`.
+
+Vòng `delta` thay cho hai vòng, nên **cần ít nhất hai agent soi độc lập, chạy song song**, mỗi agent một file trong
+`evidence/findings/` và mỗi file đủ mười tiêu chí. Loại task khai từ hai lens thì đó là các lens đã khai. Khai một
+lens thì thêm `spec`; không khai lens nào thì là `spec` (bắt đầu từ câu spec vừa đổi) và `fix` (bắt đầu từ bản sửa,
+ghi closure). Nộp một file thì gate đỏ và nêu tên file còn thiếu. Compass không chứng minh được hai file do hai agent
+viết: đừng cho agent này thấy kết quả của agent kia. Vòng sau vòng này lại nộp `findings.json` như cũ.
 Vòng `spec-delta` hiện là `vòng N (spec đổi)` và không tính vào giới hạn vòng 4. Mỗi vòng đã chấm ghi phần
 yêu cầu nó được chấm theo (`specText`, nằm trong phần sổ có ký).
 
@@ -1033,6 +1039,7 @@ vụ ngoài. Đổi một trong các thứ đó **cùng lúc với spec** thì c
 File này đè lên config chung theo từng khóa: `link` hay `max` không nêu thì lấy ở config chung. Chỉ `testOnly` và
 `mutation` đè được, ở gốc hay trong từng repo; khóa khác là lỗi, vì một task không tự nới được luật chung. Lệnh của
 gate `test` thì khai bằng dòng `Lệnh test:` trong spec. Sửa file này chỉ làm cũ bản ghi `mutation` của chính task đó.
+Task đặt `max` thấp hơn config chung mà vì vậy có dòng không được thử, thì gate `mutation` và brief vòng 1 nói ra.
 
 ### Chạy vài case trong vòng sửa: `test --only`
 

@@ -11,7 +11,7 @@ import { testOnlyCommand } from '../commands/test.mjs';
 import { gateConfigHash, loadConfig } from '../lib/config.mjs';
 import { hashFile } from '../lib/hash.mjs';
 import { mutationConfigErrors } from '../lib/mutation.mjs';
-import { mutationProblems } from '../lib/mutation.mjs';
+import { mutantSection, mutationProblems, taskMutantLimits } from '../lib/mutation.mjs';
 import { configPath, specPath } from '../lib/paths.mjs';
 import { parseSpec } from '../lib/spec-parser.mjs';
 
@@ -159,4 +159,27 @@ test('a link whose target is missing is red and runs no mutant; a malformed link
     assert.match(mutationConfigErrors({ mutation: { test: 't', link } }).join('\n'), /"mutation\.link"/, JSON.stringify(link));
   }
   assert.deepEqual(mutationConfigErrors({ mutation: { test: 't', link: ['node_modules', 'packages/a/node_modules/'] } }), []);
+});
+
+// Agent làm task tự viết được config của task: giới hạn nó tự đặt phải hiện ra, ở gate và cho người soi.
+test('a mutant limit set by the task itself is named in the gate output and in the brief', () => {
+  const four = 'module.exports = (a, b) => a > b;\nexports.b = (a) => a > 1;\nexports.c = (a) => a > 2;\nexports.d = (a) => a > 3;\n';
+  const run = (shared, own) => {
+    const root = workspace({ repos: { be: { mutation: { ...LINKED, ...shared } }, fe: {} } }, own && { repos: { be: { mutation: own } } });
+    put(root, 'be/a.cjs', four);
+    const { output } = mutationCommand({ cwd: root, taskId: 'T-1' });
+    return { output, limits: taskMutantLimits(root, 'T-1', parseSpec(readFileSync(specPath(root, 'T-1'), 'utf8'))) };
+  };
+  const own = run({}, { max: 1 });
+  assert.match(own.output, /4 dòng đổi được; chọn 1 rải đều theo "mutation\.max" mà \.compass\/T-1\/config\.json đặt cho riêng task này \(config chung: 40\)\./);
+  assert.deepEqual(own.limits, [{ repo: 'be', candidates: 4, mutants: 1, shared: 40 }]);
+  assert.match(mutantSection([], own.limits), /## Mutant sống[\s\S]*thử 1 trong 4 dòng đổi được ở be[\s\S]*40/);
+
+  // Giới hạn chung, hay task nới rộng hơn: như trước, brief không đổi byte nào.
+  const shared = run({ max: 2 }, null);
+  assert.match(shared.output, /chọn 2 rải đều theo "mutation\.max"\./);
+  assert.deepEqual(shared.limits, []);
+  assert.deepEqual(run({ max: 1 }, { max: 2 }).limits, []);
+  assert.deepEqual(run({}, { max: 9 }).limits, []);
+  assert.equal(mutantSection([], []), '');
 });

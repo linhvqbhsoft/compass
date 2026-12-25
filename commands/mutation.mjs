@@ -15,7 +15,7 @@ import { unitsOf, snapshot } from '../lib/review-rounds.mjs';
 import { withWorktree } from '../lib/pr-source.mjs';
 import { gitOf } from '../lib/preflight.mjs';
 import {
-  MUTANTS_FILE, declaredMutation, mutationConfigErrors, mutationSettings, candidates, spread,
+  MUTANTS_FILE, declaredMutation, mutationConfigErrors, mutationSettings, candidates, spread, taskMutationMax,
 } from '../lib/mutation.mjs';
 import { pass, fail, hint } from '../lib/report.mjs';
 
@@ -123,7 +123,8 @@ function runOne({ root, taskId, r, diffOf, reuse }) {
   // Cùng code, cùng mutant, cùng lệnh thì cùng kết quả.
   const runKey = sha256(JSON.stringify([s, picked, runEnvStamp(root, taskId, [r.dir])]));
   const saved = reuse ? savedMutants(root, taskId, r.name, runKey, dir) : null;
-  if (saved) return report({ all, picked, mutants: saved.mutants, note: reuseNote(saved.record, taskId, 'kết quả mutation'), save: (counts) => record({
+  const own = taskMutationMax(root, taskId, r.name);
+  if (saved) return report({ all, picked, own, taskId, mutants: saved.mutants, note: reuseNote(saved.record, taskId, 'kết quả mutation'), save: (counts) => record({
     exitCode: 0, declared: true, counts, runKey, mutantsHash: saved.record.mutantsHash, outputFile: saved.record.outputFile,
     startedAt: saved.record.startedAt, durationMs: saved.record.durationMs, reusedAt: new Date().toISOString(),
   }) });
@@ -151,7 +152,7 @@ function runOne({ root, taskId, r, diffOf, reuse }) {
   }
   if (ran.red) return red(ran.red);
 
-  return report({ all, picked, mutants: ran.mutants, save: (counts) => {
+  return report({ all, picked, own, taskId, mutants: ran.mutants, save: (counts) => {
     const mutantsHash = writeMutants(ran.mutants);
     record({ exitCode: 0, declared: true, counts, runKey, mutantsHash, outputFile: path.relative(path.join(root, '.compass', taskId), path.join(dir, MUTANTS_FILE)).split(path.sep).join('/') });
   } });
@@ -169,7 +170,7 @@ function savedMutants(root, taskId, repo, runKey, dir) {
   return mutants.some((m) => m.result === 'not-run') ? null : { record, mutants };
 }
 
-function report({ all, picked, mutants, save, note = null }) {
+function report({ all, picked, mutants, save, own, taskId, note = null }) {
   const counts = {
     candidates: all.length,
     mutants: picked.length,
@@ -180,7 +181,7 @@ function report({ all, picked, mutants, save, note = null }) {
   save(counts);
 
   const notes = [];
-  if (all.length > picked.length) notes.push(`${all.length} dòng đổi được; chọn ${picked.length} rải đều theo "mutation.max".`);
+  if (all.length > picked.length) notes.push(`${all.length} dòng đổi được; chọn ${picked.length} rải đều theo "mutation.max"${own ? ` mà .compass/${taskId}/config.json đặt cho riêng task này (config chung: ${own.shared})` : ''}.`);
   const survived = mutants.filter((m) => m.result === 'survived');
   if (survived.length) notes.push(`${survived.length} mutant sống vào brief vòng 1 để người soi xử lý: ${survived.map((m) => m.id).join(', ')}`);
   for (const m of mutants.filter((x) => x.result === 'not-run')) notes.push(`${m.id} ${m.file}:${m.line} chưa chạy: ${m.reason}`);

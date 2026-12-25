@@ -70,8 +70,8 @@ qua, một file sửa tay trong `node_modules`) thì gõ `compass check <id> --f
 
 Spec được duyệt một lần. Đổi phần yêu cầu sau khi đã soi thì review không làm lại từ vòng 1: vòng sau là
 vòng `spec-delta`, người soi chỉ xét câu vừa đổi trên code hiện tại và ghi `"specDelta"` (`wording` hay
-`behaviour`) kèm lý do. Code cũng đổi thì cùng vòng đó soi luôn bản sửa, nên hãy sửa xong cả spec lẫn code rồi mới
-chạy `review`.
+`behaviour`) kèm lý do. Code cũng đổi thì cùng vòng đó soi luôn bản sửa, và cần hai agent soi độc lập chạy song
+song, mỗi agent một file. Vì vậy hãy sửa xong cả spec lẫn code rồi mới chạy `review`.
 
 Muốn chạy nhanh vài case lúc đang sửa thì khai `"testOnly"` trong config và gõ
 `compass test <id> --only H1,V2`. Lần chạy đó không tính là kết quả gate, nhưng case nào đỏ thì được ghi lại.

@@ -13,7 +13,7 @@ import { readCrossRecord, crossRound } from '../lib/cross-review.mjs';
 import { collectContext } from '../lib/review-context.mjs';
 import { taskDiffSetup } from '../lib/task-diff.mjs';
 import { preflightProblems, environmentSection, migrationGlobs } from '../lib/preflight.mjs';
-import { mutationProblems, survivorsOf, mutantSection } from '../lib/mutation.mjs';
+import { mutationProblems, survivorsOf, mutantSection, taskMutantLimits } from '../lib/mutation.mjs';
 import { ENV_SECTION } from '../lib/spec-validator.mjs';
 import { notSkipped } from '../lib/workspace-git.mjs';
 import { writeGate, readGate, verifyAllGates } from '../lib/gate-store.mjs';
@@ -314,7 +314,7 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
   const envOf = (collected) => environmentSection({ envText, collected, globs });
   // Mutant sống của gate mutation (CP-109): vào brief vòng 1 và id của nó. Không có thì rỗng.
   const survivors = survivorsOf(root, taskId, spec);
-  const mutantText = mutantSection(survivors);
+  const mutantText = mutantSection(survivors, taskMutantLimits(root, taskId, spec));
   const idOf = (collected) => briefIdFor(specForBrief(),collected.diff, contextOf(collected).text + publicOf(collected) + envOf(collected) + mutantText + prTextOf(collected));
 
   // Vòng soi (CP-106). Sổ cái nói các vòng đã chấm; spec đổi phần yêu cầu, sổ sai chữ ký
