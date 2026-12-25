@@ -1012,11 +1012,14 @@ Bản ghi "bỏ qua" của `ui`/`visual` (repo không khai `devUrl`) cũng đư�
 gate `review` mà code đã đổi (review phải mở vòng soi mới), và task có bản ghi `ui`/`visual` đã đo trang
 thật (chạy lại phải dựng dev server và trình duyệt, kể cả khi chỉ `config.json` đổi). `compass done <id> --no-rerun` giữ đúng hành vi cũ.
 
-**`check` dùng lại kết quả `test` và `mutation` còn đúng.** Code của task và lệnh sẽ chạy y như lần trước, suite lần
-đó xanh, bản ghi và log còn khớp chữ ký, thì `check` chấm lại log đó theo spec hiện tại thay cho chạy lại, và in một
-dòng `ℹ Dùng lại …`. Sửa spec, hay sửa `config.json` ở chỗ không đụng lệnh, vì vậy không bắt chạy lại cả suite. Suite
-đỏ không bao giờ được dùng lại. Thứ mã băm không thấy đã đổi (database, dịch vụ ngoài, `node_modules`, bản Node) thì
-chạy `compass check <id> --fresh`. `compass test <id>` và `check --only=<gate>` luôn chạy thật.
+**Chỉ spec hay config đổi thì `check` dùng lại kết quả `test` và `mutation`.** Nó chấm lại log lần trước theo spec
+hiện tại và in một dòng `ℹ Dùng lại …`, khi mọi điều sau còn đúng: suite lần đó xanh, bản ghi và log khớp chữ ký, và
+code của task, lệnh sẽ chạy, file `.env`, gói đã cài (npm, yarn, pnpm, composer) cùng bản Node đều y như lần đó. Không
+gì đổi mà gõ lại `check` thì nó chạy thật.
+
+Compass không thấy được: file git bỏ qua (dữ liệu test, build), một file sửa tay trong `node_modules`, database, dịch
+vụ ngoài. Đổi một trong các thứ đó **cùng lúc với spec** thì chạy `compass check <id> --fresh`. `compass test <id>` và
+`check --only=<gate>` luôn chạy thật.
 
 ### Config riêng của một task
 

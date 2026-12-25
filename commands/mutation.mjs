@@ -8,6 +8,7 @@ import { reposForGate, repoPathError } from '../lib/gates.mjs';
 import { reusableRecord, reuseNote, writeGate, repoEvidenceDir } from '../lib/gate-store.mjs';
 import { hashFile, sha256 } from '../lib/hash.mjs';
 import { taskSourceHash } from '../lib/task-hash.mjs';
+import { runEnvStamp } from '../lib/run-env.mjs';
 import { runCommand } from '../lib/test-runner.mjs';
 import { lazyTaskDiff } from '../lib/task-diff.mjs';
 import { unitsOf, snapshot } from '../lib/review-rounds.mjs';
@@ -120,7 +121,7 @@ function runOne({ root, taskId, r, diffOf, reuse }) {
   }
 
   // Cùng code, cùng mutant, cùng lệnh thì cùng kết quả.
-  const runKey = sha256(JSON.stringify([s, picked]));
+  const runKey = sha256(JSON.stringify([s, picked, runEnvStamp(root, taskId, [r.dir])]));
   const saved = reuse ? savedMutants(root, taskId, r.name, runKey, dir) : null;
   if (saved) return report({ all, picked, mutants: saved.mutants, note: reuseNote(saved.record, taskId, 'kết quả mutation'), save: (counts) => record({
     exitCode: 0, declared: true, counts, runKey, mutantsHash: saved.record.mutantsHash, outputFile: saved.record.outputFile,

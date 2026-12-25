@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { checkCommand } from '../commands/check.mjs';
@@ -9,13 +9,20 @@ import { doneCommand } from '../commands/done.mjs';
 import { mutationCommand } from '../commands/mutation.mjs';
 import { testCommand } from '../commands/test.mjs';
 
-// `check` dùng lại output test và kết quả mutation khi code và lệnh không đổi. Mỗi lần lệnh chạy thật thì nó
+// `check` dùng lại output test và kết quả mutation khi chỉ spec hay config đổi, còn code, lệnh, `.env` và gói đã
+// cài y như lần trước. Không đổi gì mà gõ lại `check` thì chạy thật: người ta gõ lại vì muốn chạy lại. Mỗi lần lệnh chạy thật thì nó
 // ghi một dòng vào một file ngoài dự án, nên đếm được số lần chạy.
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 const put = (root, rel, text) => {
   mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
   writeFileSync(path.join(root, rel), text);
+};
+let edits = 0;
+// Thêm một câu vào Mục tiêu: spec đổi mà không case nào đổi.
+const editSpec = (root) => {
+  const file = path.join(root, '.compass/T-1/spec.md');
+  writeFileSync(file, readFileSync(file, 'utf8').replace('Một.', `Một. Câu ${edits += 1}.`));
 };
 const spec = (ids, head = '') => `# T-1: x\nLoại: fix\nPhạm vi: a.js\n${head}Xanh từ đầu: ${ids.join(', ')} — hồi quy\n\n## Mục tiêu\nMột.\n\n## Ràng buộc\nKhông.\n\n## Rủi ro hồi quy\nKhông.\n\n## Test cases\n| ID | Lớp | Mô tả | Kỳ vọng | Ưu tiên |\n|----|-----|-------|---------|---------|\n${ids.map((id) => `| ${id} | Happy | a | b | P0 |`).join('\n')}\n`;
 
@@ -42,12 +49,13 @@ for (const id of ['H1', 'H2', 'H3']) console.log('ok 1 - T-1-' + id + ' a');
 const check = (root, extra = {}) => checkCommand({ cwd: root, taskId: 'T-1', ...extra });
 const gates = (root) => JSON.parse(readFileSync(path.join(root, '.compass/T-1/evidence/gate.json'), 'utf8'));
 
-test('a second check on the same code reuses the signed test output and says so', async () => {
+test('after a spec edit, check reuses the signed test output and says so', async () => {
   const { root, runs } = project();
   const first = await check(root);
   assert.doesNotMatch(first.output, /Dùng lại/);
   assert.equal(runs('suite'), 1, first.output);
   const before = gates(root).test;
+  editSpec(root);
   const second = await check(root);
   assert.equal(second.exitCode, first.exitCode, second.output);
   assert.equal(runs('suite'), 1);
@@ -55,6 +63,61 @@ test('a second check on the same code reuses the signed test output and says so'
   const after = gates(root).test;
   assert.equal(after.startedAt, before.startedAt);
   assert.ok(after.reusedAt);
+});
+
+test('a second check with nothing changed runs the suite for real', async () => {
+  const { root, runs } = project();
+  await check(root);
+  const second = await check(root);
+  assert.equal(runs('suite'), 2);
+  assert.doesNotMatch(second.output, /Dùng lại/);
+  // Kể cả ngay sau một lượt đã dùng lại: bản ghi khi đó đã nói về spec mới.
+  editSpec(root);
+  await check(root);
+  assert.equal(runs('suite'), 2);
+  await check(root);
+  assert.equal(runs('suite'), 3);
+});
+
+// Mã băm nguồn chỉ biết cỡ của `.env` và không thấy `node_modules`: hai thứ đó đổi cùng lúc với spec thì chạy thật.
+test('an .env edited in place, or packages installed again, make check run the suite even after a spec edit', async () => {
+  const { root, runs } = project();
+  put(root, '.gitignore', '.compass/\n.knowledge/\n.env\nnode_modules/\nvendor/\n');
+  put(root, '.env', 'A=1');
+  put(root, 'node_modules/.package-lock.json', '{"a":1}');
+  await check(root);
+  let expected = 1;
+  const old = new Date(Date.now() - 60_000);
+  for (const change of [
+    () => put(root, '.env', 'A=2'),
+    () => put(root, 'node_modules/.package-lock.json', '{"a":2}'),
+    () => put(root, 'node_modules/.modules.yaml', 'x'),
+    () => put(root, 'vendor/composer/installed.json', '{}'),
+    () => rmSync(path.join(root, 'node_modules'), { recursive: true }),
+  ]) {
+    for (const f of ['.env', 'node_modules/.package-lock.json']) if (existsSync(path.join(root, f))) utimesSync(path.join(root, f), old, old);
+    editSpec(root);
+    await check(root);
+    expected = runs('suite');
+    editSpec(root);
+    await check(root);
+    assert.equal(runs('suite'), expected, 'không đổi gì ngoài spec: dùng lại');
+    change();
+    editSpec(root);
+    const r = await check(root);
+    assert.equal(runs('suite'), expected + 1, `${change}\n${r.output}`);
+  }
+});
+
+test('new code that hashExclude matches still runs the suite', async () => {
+  const { root, runs } = project({ hashExclude: ['**/gen/'] });
+  put(root, '.compass/T-1/spec.md', spec(['H1', 'H2']).replace('Phạm vi: a.js', 'Phạm vi: src/'));
+  put(root, 'src/gen/new.js', 'export const n = 1;\n');
+  await check(root);
+  put(root, 'src/gen/new.js', 'export const n = 2;\n');
+  editSpec(root);
+  await check(root);
+  assert.equal(runs('suite'), 2);
 });
 
 test('--fresh, --only=test and compass test always run the suite', async () => {
@@ -108,6 +171,7 @@ test('a red suite is never reused', async () => {
   const { root, runs } = project();
   put(root, 'red', '');
   await check(root);
+  editSpec(root);
   await check(root);
   assert.equal(runs('suite'), 2);
 });
@@ -116,11 +180,13 @@ test('an edited log or an edited record is not reused', async () => {
   const { root, runs } = project();
   await check(root);
   appendFileSync(path.join(root, '.compass/T-1/evidence/test.log'), 'ok 9 - T-1-H9 a\n');
+  editSpec(root);
   await check(root);
   assert.equal(runs('suite'), 2);
   const g = gates(root);
   g.test.durationMs += 1;
   put(root, '.compass/T-1/evidence/gate.json', JSON.stringify(g));
+  editSpec(root);
   await check(root);
   assert.equal(runs('suite'), 3);
 });
@@ -133,15 +199,18 @@ test('mutation reuses its result on the same code, and runs again when code, set
   const first = run();
   assert.equal(first.exitCode, 0, first.output);
   assert.equal(runs('mutant'), 2, 'baseline và một mutant');
+  editSpec(root);
   const again = run();
   assert.equal(runs('mutant'), 2, again.output);
   assert.match(again.output, /1 mutant: 0 bị giết, 1 sống/);
   assert.match(again.output, /Dùng lại kết quả mutation/);
   assert.deepEqual(gates(root).mutation.counts, { candidates: 1, mutants: 1, killed: 0, survived: 1, notRun: 0 });
 
+  editSpec(root);
   run(false);
   assert.equal(runs('mutant'), 4, 'gọi thẳng thì luôn chạy');
   appendFileSync(path.join(root, '.compass/T-1/evidence/mutants.json'), ' ');
+  editSpec(root);
   run();
   assert.equal(runs('mutant'), 6, 'mutants.json bị sửa');
   put(root, '.compass/config.json', JSON.stringify({ test: 'node run.cjs suite', ...mutation({ max: 3 }) }));
@@ -150,4 +219,6 @@ test('mutation reuses its result on the same code, and runs again when code, set
   appendFileSync(path.join(root, 'a.js'), '// x\n');
   run();
   assert.equal(runs('mutant'), 10, 'đổi code');
+  run();
+  assert.equal(runs('mutant'), 12, 'không đổi gì: chạy thật');
 });

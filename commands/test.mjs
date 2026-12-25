@@ -11,6 +11,7 @@ import { reusableRecord, reuseNote, writeGate } from '../lib/gate-store.mjs';
 import { hashFile, sha256 } from '../lib/hash.mjs';
 import { pass, fail, hint } from '../lib/report.mjs';
 import { taskSourceHash } from '../lib/task-hash.mjs';
+import { runEnvStamp } from '../lib/run-env.mjs';
 
 // `repo` là tên repo đang chạy (null nếu dự án một repo). `gateRoot` là thư mục
 // gốc — nơi có spec và sổ gate. Lệnh test chạy trong `cwd` của repo, nhưng spec
@@ -23,7 +24,7 @@ export function testCommand(options) {
   return notes.length ? { ...result, output: [...notes.map((n) => `ℹ ${n}`), result.output].join('\n') } : result;
 }
 
-// `reuse`: `check` cho phép dùng lại output của lần chạy xanh trước khi code và lệnh không đổi. Gọi thẳng
+// `reuse`: `check` cho phép dùng lại output của lần chạy xanh trước khi chỉ spec hay config đổi. Gọi thẳng
 // `compass test` thì luôn chạy: người ta gõ nó để chạy test.
 function testOnce({ cwd, taskId, repo = null, gateRoot = null, repos = null, reuse = false }, notes) {
   if (!taskId) return { exitCode: 2, output: 'Thiếu task id.\nDùng: compass test <id>' };
@@ -141,7 +142,7 @@ function testOnce({ cwd, taskId, repo = null, gateRoot = null, repos = null, reu
     : [{ name: repo, dir: cwd, config: null }];
 
   const lenhCua = (r) => (r.name === null ? null : (cfg.config.repos?.[r.name] ?? null))?.test ?? spec.testCommand ?? cfg.config.test;
-  const runKey = sha256(JSON.stringify(danhSach.map((r) => [r.name, lenhCua(r), path.relative(root, r.dir)])));
+  const runKey = sha256(JSON.stringify([danhSach.map((r) => [r.name, lenhCua(r), path.relative(root, r.dir)]), runEnvStamp(root, taskId, danhSach.map((r) => r.dir))]));
   const saved = reuse ? savedRun(root, taskId, repo, runKey) : null;
   if (saved) notes.push(reuseNote(saved.record, taskId, 'output test'));
 
