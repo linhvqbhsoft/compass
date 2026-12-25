@@ -329,10 +329,12 @@ test('the merged round takes findings on the fix and on the new sentence, and st
 
   // Sửa tiếp mà spec giữ nguyên: vòng kiểm tra bản sửa như thường.
   put(t.root, 'src/a.js', 'export const a = 4;\n');
-  review(t.root);
+  const opened = review(t.root).output;
   assert.match(brief(t.root), /vòng 3 \(chỉ kiểm tra bản sửa\)/);
   // Vòng thường quay về một file; thư mục findings/ của vòng 2 còn đó cũng không cản.
   assert.match(brief(t.root), /Ghi đè `\.compass\/T-1\/evidence\/findings\.json`/);
+  assert.match(opened, /Các file trong evidence\/findings\/ hiện có trả lời brief \w+ của vòng trước/);
+  put(t.root, '.compass/T-1/evidence/findings/.DS_Store', 'x');
   submit(t.root, { closures: ['F2', 'F3', 'F4'].map((id) => ({ id, status: 'closed', rung: 'revert' })) });
   r = review(t.root);
   assert.equal(r.exitCode, 0, r.output);
@@ -354,6 +356,9 @@ test('the merged round wants two independent reviewers when the project declares
       assert.match(text, /hai (?:agent|người soi)/i, text);
       for (const name of names) assert.match(text, new RegExp(`findings/${name}\\.json`), text);
     }
+    // Hai người không đọc file của nhau, nên id không được cùng bắt đầu từ F1.
+    assert.match(brief(t.root), new RegExp(`"id": "${names[0]}-F1"`));
+    assert.match(brief(t.root), /id mở đầu bằng tên file/i);
 
     // Một người nộp thì vẫn đỏ, dù nộp vào file nào.
     lensFile(t.root, names[0], { coverage: coverageFor(), specDelta: WORDING, closures: [] });
@@ -368,6 +373,16 @@ test('the merged round wants two independent reviewers when the project declares
     const split = review(t.root);
     assert.equal(split.exitCode, 2, split.output);
     assert.match(split.output, new RegExp(`findings/${names[1]}\\.json thiếu kết luận cho: `));
+
+    // `null` không phải một kết luận.
+    lensFile(t.root, names[0], { coverage: Object.fromEntries(Object.keys(coverageFor()).map((k) => [k, null])), specDelta: WORDING, closures: [] });
+    lensFile(t.root, names[1], { coverage: coverageFor(), specDelta: WORDING });
+    for (const swap of [false, true]) {
+      if (swap) { lensFile(t.root, names[1], { coverage: { ...coverageFor(), spec: null }, specDelta: WORDING }); lensFile(t.root, names[0], { coverage: coverageFor(), specDelta: WORDING, closures: [] }); }
+      const empty = review(t.root);
+      assert.equal(empty.exitCode, 2, empty.output);
+      assert.match(empty.output, new RegExp(`findings/${names[swap ? 1 : 0]}\\.json thiếu kết luận cho: `));
+    }
 
     submitPair(t.root, { names });
     const both = review(t.root);

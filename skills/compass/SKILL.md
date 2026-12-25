@@ -845,8 +845,8 @@ vòng verify: spec, diff từ ảnh chụp vòng trước tới nay, và các fi
   định dạng và cùng trường `brief`; brief nêu đúng tên từng file. Compass gộp: finding và closure nối lại
   (id không trùng giữa các file, mỗi finding cũ một closure), coverage lấy kết luận nặng nhất (`findings`,
   rồi `insufficient`, rồi `clean`), và mỗi finding ghi `lens` là tên file trong sổ cái. Thiếu file của
-  lens đã khai là exit 1; có cả `findings.json` lẫn `findings/`, file sai tên, link, hay hai file trả lời
-  hai brief khác nhau là exit 2. Không khai thì `findings.json` vẫn như cũ. Bộ lens gợi ý: `matrix` (ma
+  lens đã khai là exit 1; có cả `findings.json` lẫn `findings/` cho cùng một vòng (bên nào còn lại từ một vòng đã
+  chấm thì được bỏ qua), file sai tên, link, hay hai file trả lời hai brief khác nhau là exit 2. Không khai thì `findings.json` vẫn như cũ. Bộ lens gợi ý: `matrix` (ma
   trận case thật), `deploy` (triển khai, vận hành), `hostile` (người dùng phá, a11y), `permissions`,
   `docs` (tài liệu so với code); CLI thì bỏ a11y.
 
@@ -891,8 +891,9 @@ một bản sửa. Vì vậy hãy sửa spec và code xong cả đợt rồi m�
 Vòng `delta` thay cho hai vòng, nên **cần ít nhất hai agent soi độc lập, chạy song song**, mỗi agent một file trong
 `evidence/findings/` và mỗi file đủ mười tiêu chí. Loại task khai từ hai lens thì đó là các lens đã khai. Khai một
 lens thì thêm `spec`; không khai lens nào thì là `spec` (bắt đầu từ câu spec vừa đổi) và `fix` (bắt đầu từ bản sửa,
-ghi closure). Nộp một file thì gate đỏ và nêu tên file còn thiếu. Compass không chứng minh được hai file do hai agent
-viết: đừng cho agent này thấy kết quả của agent kia. Vòng sau vòng này lại nộp `findings.json` như cũ.
+ghi closure). Mỗi người đặt id finding mở đầu bằng tên file của mình (`spec-F1`), vì id trùng thì gate từ chối. Nộp
+một file thì gate đỏ và nêu tên file còn thiếu. Compass không chứng minh được hai file do hai agent viết: đừng cho
+agent này thấy kết quả của agent kia. Vòng sau vòng này lại nộp `findings.json` như cũ.
 Vòng `spec-delta` hiện là `vòng N (spec đổi)` và không tính vào giới hạn vòng 4. Mỗi vòng đã chấm ghi phần
 yêu cầu nó được chấm theo (`specText`, nằm trong phần sổ có ký).
 
@@ -1021,10 +1022,10 @@ thật (chạy lại phải dựng dev server và trình duyệt, kể cả khi 
 **Chỉ spec hay config đổi thì `check` dùng lại kết quả `test` và `mutation`.** Nó chấm lại log lần trước theo spec
 hiện tại và in một dòng `ℹ Dùng lại …`, khi mọi điều sau còn đúng: suite lần đó xanh, bản ghi và log khớp chữ ký, và
 code của task, lệnh sẽ chạy, file `.env`, gói đã cài (npm, yarn, pnpm, composer) cùng bản Node đều y như lần đó. Không
-gì đổi mà gõ lại `check` thì nó chạy thật.
+gì đổi mà gõ lại `check` thì nó chạy thật. Repo của task là worktree liên kết thì luôn chạy thật, vì mã băm không đọc nó.
 
-Compass không thấy được: file git bỏ qua (dữ liệu test, build), một file sửa tay trong `node_modules`, database, dịch
-vụ ngoài. Đổi một trong các thứ đó **cùng lúc với spec** thì chạy `compass check <id> --fresh`. `compass test <id>` và
+Compass không thấy được: file git bỏ qua (dữ liệu test, build, `.env` nằm trong một thư mục bị bỏ qua), `build/` hay
+`dist/` ở chỗ không có git, một file sửa tay trong `node_modules`, database, dịch vụ ngoài. Đổi một trong các thứ đó **cùng lúc với spec** thì chạy `compass check <id> --fresh`. `compass test <id>` và
 `check --only=<gate>` luôn chạy thật.
 
 ### Config riêng của một task
@@ -1139,8 +1140,9 @@ này thì task đang mở ở kiểu dự án đó cần chạy lại `compass c
 ```
 
 Đường dẫn tính từ gốc Compass, theo glob `*` và `**`. Dù mẫu có khớp, ba thứ không bao giờ bị loại: file git đang
-theo dõi, file trong `Phạm vi` của task (kể cả file mới chưa `git add`), và file `.env`. File sinh ra nằm trong Phạm vi
-thì thêm vào `.gitignore`. Phạm vi trống hay không đọc được thì không loại file nào. `done` in tên các file bị loại.
+theo dõi (ở gốc hay trong repo đã khai ở `repos`), file trong `Phạm vi` của task (kể cả file mới chưa `git add`), và
+file `.env`. File sinh ra nằm trong Phạm vi thì thêm vào `.gitignore`. Phạm vi trống hay có mục không giống một đường
+dẫn thì không loại file nào. `done` in tên các file bị loại.
 Khi gate cũ vì code đổi, Compass nêu tên file đã đổi từ lần gate chạy.
 
 `config.json` không nằm trong `sourceHash`: các gate chạy lệnh từ config đã có `configHash` riêng.

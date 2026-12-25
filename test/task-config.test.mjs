@@ -181,5 +181,8 @@ test('a mutant limit set by the task itself is named in the gate output and in t
   assert.deepEqual(shared.limits, []);
   assert.deepEqual(run({ max: 1 }, { max: 2 }).limits, []);
   assert.deepEqual(run({}, { max: 9 }).limits, []);
+  // Repo không khai riêng, giới hạn nằm ở gốc config chung: task chỉ đổi `test` thì giới hạn đó còn nguyên.
+  const inherited = workspace({ mutation: { test: 'shared', max: 60 }, repos: { be: {}, fe: {} } }, { repos: { be: { mutation: { test: 'own' } } } });
+  assert.deepEqual(loadConfig(inherited, 'T-1').config.repos.be.mutation, { test: 'own', max: 60 });
   assert.equal(mutantSection([], []), '');
 });

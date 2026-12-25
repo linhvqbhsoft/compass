@@ -767,7 +767,7 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
               : `Code đã đổi sau vòng ${target.prev.round} — vòng ${target.round} chỉ kiểm tra bản sửa và đang chờ findings.`,
             `Đã sinh brief vòng ${target.round}: .compass/${taskId}/${BRIEF_FILE}`,
             // Người soi vòng mới quên đổi trường brief thì đọc được ngay ở đây (CP-106).
-            `findings.json hiện có trả lời brief ${briefId(source)} của vòng trước; brief vòng ${target.round} là ${target.id}.`,
+            `${lensMode ? 'Các file trong evidence/findings/' : FINDINGS_FILE} hiện có trả lời brief ${briefId(source)} của vòng trước; brief vòng ${target.round} là ${target.id}.`,
           ]),
           '',
           delta ? deltaHint(needed) : hint('Đưa brief cho một agent KHÁC. Nó ghi đè findings.json; findings vòng trước đã nằm trong sổ cái.'),
