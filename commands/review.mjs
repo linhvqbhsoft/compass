@@ -176,7 +176,15 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
   // Lens của một vòng verify hay spec-delta (CP-126): chỉ lens còn finding chờ sửa ở vòng verify.
   const lensesOf = (kind, priors) => {
     const need = requiredLenses(lenses, { kind, priors });
-    return { lenses: lensSection(taskId, need, { reduced: need.length < lenses.length }) + designText(need), lensNames: need };
+    return { lenses: lensSection(taskId, need, { reduced: need.length < lenses.length, delta: kind === 'delta' }) + designText(need), lensNames: need };
+  };
+  // Vòng `delta` cần hai người soi trở lên, kể cả khi dự án không khai lens nào.
+  const reviewersText = (n) => `${n === 2 ? 'hai' : n} người soi độc lập`;
+  const deltaHint = (names) => {
+    const files = names.map((n) => `.compass/${taskId}/evidence/findings/${n}.json`).join(', ');
+    return hint(names.length === 1
+      ? `Đưa brief cho một agent KHÁC người đã nộp, và đừng cho nó thấy kết quả đã có. Nó ghi vào ${files}. Rồi chạy lại: ${rerunCmd}`
+      : `Đưa brief cho ${names.length === 2 ? 'hai' : names.length} agent KHÁC nhau, không ai thấy kết quả của ai. Mỗi agent ghi một file, thay cho findings.json: ${files}. Rồi chạy lại: ${rerunCmd}`);
   };
   // Preflight khai mà chưa xanh trên code và config hiện tại thì không sinh brief (CP-108):
   // agent không đọc code mà lint, typecheck hay kiểm tra migration đã bắt được lỗi. Bản ghi
@@ -574,7 +582,7 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
   // Khai lens mà chỉ có findings.json: thiếu mọi lens, báo như trước CP-126.
   const submitted = lenses.length && read.kind === 'ok' && !read.lensed ? { kind: 'missing', missing: [...lenses] } : read;
   // Lời khuyên nói đúng chỗ người soi đã ghi: thư mục lens, hay findings.json (CP-111).
-  const lensMode = existsSync(path.join(evidenceDir(root, taskId), 'findings'));
+  const lensMode = read.kind === 'ok' ? read.lensed : existsSync(path.join(evidenceDir(root, taskId), 'findings'));
   const answerFile = lensMode ? 'các file trong evidence/findings/' : FINDINGS_FILE;
   const answerPath = lensMode ? `.compass/${taskId}/evidence/findings/` : `.compass/${taskId}/evidence/${FINDINGS_FILE}`;
   if (submitted.kind !== 'none') {
@@ -694,11 +702,23 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
       return { exitCode: target.exitCode, output: fail('review', target.reason.split('\n')) };
     }
     const needed = requiredLenses(lenses, target);
-    const missingLenses = submitted.lensed ? needed.filter((l) => !(submitted.present ?? []).includes(l)) : [];
+    const delta = target.kind === 'delta';
+    const missingLenses = submitted.lensed || delta ? needed.filter((l) => !(submitted.present ?? []).includes(l)) : [];
     // Chỉ đòi lens khi các file trả lời đúng brief này. File trả lời một brief cũ (spec vừa thêm ảnh thiết kế
     // nên đòi thêm lens design, CP-134) đi tiếp xuống nhánh brief cũ, để brief mới được ghi ra.
     if (missingLenses.length && briefId(source) === target.id) {
       ghiDo('lens-missing');
+      if (delta) {
+        return {
+          exitCode: 1,
+          output: [
+            fail('review', [`Vòng ${target.round} xét cả spec đổi lẫn bản sửa nên cần ${reviewersText(needed.length)}, mỗi người một file; còn thiếu: ${missingLenses.join(', ')}.`]),
+            '',
+            deltaHint(missingLenses.length === needed.length ? needed : missingLenses),
+            ...(submitted.lensed ? [] : [hint('findings.json đang có trả lời đúng brief này: đổi nó thành một trong các file trên, đừng để cả hai.')]),
+          ].join('\n'),
+        };
+      }
       return {
         exitCode: 1,
         output: [
@@ -750,7 +770,7 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
             `findings.json hiện có trả lời brief ${briefId(source)} của vòng trước; brief vòng ${target.round} là ${target.id}.`,
           ]),
           '',
-          hint('Đưa brief cho một agent KHÁC. Nó ghi đè findings.json; findings vòng trước đã nằm trong sổ cái.'),
+          delta ? deltaHint(needed) : hint('Đưa brief cho một agent KHÁC. Nó ghi đè findings.json; findings vòng trước đã nằm trong sổ cái.'),
         ].join('\n'),
       };
     }
@@ -831,6 +851,12 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
     const coverage = checkCoverage(parsed.coverage, findings, {
       conventionsDeclared: contextOf(current).conventionsDeclared,
     });
+    // Chia nhau mười tiêu chí thì mỗi tiêu chí vẫn chỉ có một người đọc.
+    if (delta) {
+      for (const g of (submitted.gaps ?? []).filter((x) => needed.includes(x.lens))) {
+        coverage.errors.push(`findings/${g.lens}.json thiếu kết luận cho: ${g.missing.join(', ')} — vòng này đòi mỗi người soi đủ mười tiêu chí`);
+      }
+    }
     if (coverage.errors.length) {
       ghiDo('coverage-invalid');
       return {
@@ -1035,10 +1061,12 @@ function reviewOnce({ cwd, taskId, pr = null }, notes) {
     output: [
       fail('review', headline),
       '',
+      ...(target.kind === 'delta' ? [deltaHint(requiredLenses(lenses, target))] : [
       hint(`Đưa brief cho một agent KHÁC — nó không được biết gì về quá trình làm task này.`),
       hint(lenses.length
         ? `Mỗi lens một agent khác nhau, ghi vào .compass/${taskId}/evidence/findings/<lens>.json (${lenses.join(', ')}), rồi chạy lại: ${rerunCmd}`
         : `Agent ghi kết quả vào .compass/${taskId}/evidence/${FINDINGS_FILE}, rồi chạy lại: ${rerunCmd}`),
+      ]),
     ].join('\n'),
   };
 }
