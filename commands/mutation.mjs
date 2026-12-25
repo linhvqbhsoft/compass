@@ -121,7 +121,8 @@ function runOne({ root, taskId, r, diffOf, reuse }) {
   }
 
   // Cùng code, cùng mutant, cùng lệnh thì cùng kết quả.
-  const runKey = sha256(JSON.stringify([s, picked, runEnvStamp(root, taskId, [r.dir])]));
+  const env = runEnvStamp(root, taskId, [r.dir]);
+  const runKey = env && sha256(JSON.stringify([s, picked, env]));
   const saved = reuse ? savedMutants(root, taskId, r.name, runKey, dir) : null;
   const own = taskMutationMax(root, taskId, r.name);
   if (saved) return report({ all, picked, own, taskId, mutants: saved.mutants, note: reuseNote(saved.record, taskId, 'kết quả mutation'), save: (counts) => record({

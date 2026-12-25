@@ -71,6 +71,8 @@ test('a file inside the scope is never excluded, however the scope is written', 
     ['docs/, be/src/ (mới)', {}],
     // Tên repo khác tên thư mục: Phạm vi được viết theo cả hai.
     ['api/src/', { repos: { api: { path: 'be' } } }], ['be/src/', { repos: { api: { path: 'be' } } }],
+    ['be/src//', {}], ['be/./src/', {}], ['`be/src/new.js`', {}], ['docs/, be/src/new.js (mới, chưa có)', {}], ['be/src/new.js — file mới', {}],
+    ['docs/; be/src/', {}], ['be/{lib,src}/new.js', {}], ['be/{lib,src}/*.js', {}],
     ['all/be/src', { repos: { all: { path: '.' } } }], ['all', { repos: { all: { path: '.' } } }],
   ];
   for (const [scope, config] of cases) {
@@ -90,6 +92,13 @@ test('a neighbour whose name only starts like the scope is outside it', () => {
   put(root, 'be/src-gen/x.js', '1');
   hash(root);
   assert.deepEqual(excludedFiles(root, 'T-1'), ['be/src-gen/x.js']);
+});
+
+test('a scope path that is not on disk yet, or no longer, still lets the tool index be excluded', () => {
+  const root = workspace({ hashExclude: ['tool-index/'] });
+  put(root, '.compass/T-1/spec.md', specFor('be/src/Mới-1.js, be/src/@a/[id].js'));
+  hash(root);
+  assert.deepEqual(excludedFiles(root, 'T-1'), ['tool-index/index.db']);
 });
 
 test('a scope that cannot be read excludes nothing: every file may be the task', () => {
@@ -204,4 +213,16 @@ test('done names the excluded files, five at most', () => {
   const plain = workspace();
   hash(plain);
   assert.equal(excludedText(plain, 'T-1'), '');
+});
+
+test('for a generated file in a scope folder outside any git, the advice is not .gitignore', () => {
+  const root = workspace({ hashExclude: ['notes/'] });
+  put(root, '.compass/T-1/spec.md', specFor('be/, notes/'));
+  testCommand({ cwd: root, taskId: 'T-1' });
+  const before = hash(root);
+  put(root, 'notes/report.md', '1');
+  hash(root);
+  const text = sourceChangeText(root, 'T-1', before);
+  assert.match(text, /notes\/report\.md nằm trong Phạm vi và ngoài mọi repo git.*thu hẹp Phạm vi/);
+  assert.doesNotMatch(text, /\.gitignore/);
 });

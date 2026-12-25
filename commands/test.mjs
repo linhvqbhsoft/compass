@@ -142,7 +142,8 @@ function testOnce({ cwd, taskId, repo = null, gateRoot = null, repos = null, reu
     : [{ name: repo, dir: cwd, config: null }];
 
   const lenhCua = (r) => (r.name === null ? null : (cfg.config.repos?.[r.name] ?? null))?.test ?? spec.testCommand ?? cfg.config.test;
-  const runKey = sha256(JSON.stringify([danhSach.map((r) => [r.name, lenhCua(r), path.relative(root, r.dir)]), runEnvStamp(root, taskId, danhSach.map((r) => r.dir))]));
+  const env = runEnvStamp(root, taskId, danhSach.map((r) => r.dir));
+  const runKey = env && sha256(JSON.stringify([danhSach.map((r) => [r.name, lenhCua(r), path.relative(root, r.dir)]), env]));
   const saved = reuse ? savedRun(root, taskId, repo, runKey) : null;
   if (saved) notes.push(reuseNote(saved.record, taskId, 'output test'));
 

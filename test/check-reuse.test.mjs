@@ -1,17 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { checkCommand } from '../commands/check.mjs';
 import { doneCommand } from '../commands/done.mjs';
 import { mutationCommand } from '../commands/mutation.mjs';
 import { testCommand } from '../commands/test.mjs';
+import { approveConventions } from './helpers/conventions.mjs';
 
 // `check` dùng lại output test và kết quả mutation khi chỉ spec hay config đổi, còn code, lệnh, `.env` và gói đã
-// cài y như lần trước. Không đổi gì mà gõ lại `check` thì chạy thật: người ta gõ lại vì muốn chạy lại. Mỗi lần lệnh chạy thật thì nó
-// ghi một dòng vào một file ngoài dự án, nên đếm được số lần chạy.
+// cài y như lần trước. Không đổi gì mà gõ lại `check` thì chạy thật: người ta gõ lại vì muốn chạy lại. Mỗi lần lệnh
+// chạy thật thì nó ghi một dòng vào một file ngoài dự án, nên đếm được số lần chạy.
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 const put = (root, rel, text) => {
@@ -221,4 +222,62 @@ test('mutation reuses its result on the same code, and runs again when code, set
   assert.equal(runs('mutant'), 10, 'đổi code');
   run();
   assert.equal(runs('mutant'), 12, 'không đổi gì: chạy thật');
+});
+
+// Những chỗ mã băm không thấy hết code: dùng lại ở đó là để `check` xanh trên code đã hỏng.
+// Windows cần quyền riêng để tạo symlink.
+const NO_LINKS = { skip: process.platform === 'win32' };
+test('where the source hash cannot see all the code, check never reuses', NO_LINKS, async () => {
+  const outside = mkdtempSync(path.join(tmpdir(), 'compass-reuse-out-'));
+  put(outside, 'lib.js', '1');
+  const cases = {
+    'file git theo dõi trong build/': (root) => { put(root, 'src/build/x.js', '1'); git(root, 'add', '-Af', 'src'); return () => put(root, 'src/build/x.js', '2'); },
+    'file mới trong dist/, không bị ignore': (root) => { put(root, 'dist/x.js', '1'); return () => put(root, 'dist/x.js', '2'); },
+    'link git theo dõi trỏ ra ngoài repo': (root) => { symlinkSync(path.join(outside, 'lib.js'), path.join(root, 'link.js')); git(root, 'add', 'link.js'); return () => put(outside, 'lib.js', '3'); },
+  };
+  for (const [what, prepare] of Object.entries(cases)) {
+    const { root, runs } = project();
+    const change = prepare(root);
+    await check(root);
+    change();
+    editSpec(root);
+    await check(root);
+    assert.equal(runs('suite'), 2, what);
+  }
+});
+
+test('a declared repo that is a linked worktree is never reused', async () => {
+  const { root: main, runs } = project();
+  const root = mkdtempSync(path.join(tmpdir(), 'compass-reuse-wt-'));
+  git(main, 'worktree', 'add', '-q', '-b', 'w', path.join(root, 'be'));
+  const config = { test: 'node run.cjs suite', repos: { be: {} } };
+  put(root, '.compass/config.json', JSON.stringify(config));
+  put(root, '.compass/T-1/spec.md', spec(['H1', 'H2']).replace('Phạm vi: a.js', 'Phạm vi: be/'));
+  approveConventions(root, config);
+  assert.match((await check(root)).output, /Gate test PASSED/);
+  put(root, 'be/a.js', 'export const broken = 1;\n');
+  editSpec(root);
+  const r = await check(root);
+  assert.doesNotMatch(r.output, /Dùng lại/);
+  assert.equal(runs('suite'), 2);
+});
+
+test('an .env behind a link, and packages of a subfolder, count too', NO_LINKS, async () => {
+  const outside = mkdtempSync(path.join(tmpdir(), 'compass-reuse-env-'));
+  const { root, runs } = project();
+  put(root, '.gitignore', '.compass/\n.knowledge/\n.env\nnode_modules/\n');
+  put(outside, 'real', 'A=1');
+  symlinkSync(path.join(outside, 'real'), path.join(root, '.env'));
+  put(root, 'web/package.json', '{}');
+  put(root, 'web/node_modules/.package-lock.json', '{"a":1}');
+  await check(root);
+  editSpec(root);
+  await check(root);
+  assert.equal(runs('suite'), 1, 'link .env không cản việc dùng lại');
+  for (const [i, change] of [() => put(outside, 'real', 'A=222'), () => put(root, 'web/node_modules/.package-lock.json', '{"a":222}')].entries()) {
+    change();
+    editSpec(root);
+    await check(root);
+    assert.equal(runs('suite'), 2 + i, String(change));
+  }
 });
