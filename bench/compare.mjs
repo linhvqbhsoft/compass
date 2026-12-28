@@ -200,14 +200,17 @@ function safety() {
     { what: 'xóa `test.log`', run: 1, change: (root) => rmSync(evidence(root, 'test.log')) },
     { what: 'suite lần trước đỏ', run: 1, first: (root) => put(root, 'red', '') },
     { what: '`--fresh`', run: 1, more: ['--fresh'] },
-    { what: 'sửa một file git bỏ qua', run: 0, limit: true, first: (root) => put(root, 'ignored/data.json', '1'), change: (root) => put(root, 'ignored/data.json', '2') },
+    { what: 'sửa cấu hình riêng của máy (`*-local.json`, git bỏ qua)', run: 1, first: (root) => put(root, 'main-local.json', '1'), change: (root) => put(root, 'main-local.json', '2') },
+    { what: 'sửa file nằm cạnh script mà lệnh gọi trong `.compass/`', run: 1, config: { test: 'node suite.cjs suite 0 .compass/B-1/scripts/a.sh' }, first: (root) => { put(root, '.compass/B-1/scripts/a.sh', 'true'); put(root, '.compass/B-1/scripts/x.json', '1'); }, change: (root) => put(root, '.compass/B-1/scripts/x.json', '2') },
+    { what: 'test đọc chính spec', run: 1, first: (root) => put(root, 'reads.cjs', "require('fs').readFileSync('.compass/B-1/spec.md');\n") },
+    { what: 'sửa một file trong thư mục git bỏ qua', run: 0, limit: true, first: (root) => put(root, 'ignored/data.json', '1'), change: (root) => put(root, 'ignored/data.json', '2') },
   ];
   raw.safety = [];
   const rows = [];
   cases.forEach(({ what, run: expected, spec: alsoSpec = true, config, scope, first = () => {}, change = () => {}, more = [], limit = false }, i) => {
     progress(`safety: ${what}`);
     const p = sample(`safety-${i}`, { seconds: 0 });
-    put(p.root, '.gitignore', '.compass/\n.knowledge/\n.env\nnode_modules/\nignored/\n');
+    put(p.root, '.gitignore', '.compass/\n.knowledge/\n.env\nnode_modules/\nignored/\n*-local.json\n');
     if (config) put(p.root, '.compass/config.json', { test: 'node suite.cjs suite 0', ...config });
     if (scope) put(p.root, '.compass/B-1/spec.md', spec('B-1', scope, ['H1', 'H2']));
     first(p.root);
