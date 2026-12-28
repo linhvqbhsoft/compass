@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { waitForUrl, isLocalUrl } from '../lib/dev-server.mjs';
 import { withDeadline, stopTwice, answersOnFirstProbe } from './helpers/timing.mjs';
 
@@ -165,4 +168,24 @@ test('CP-8-EC1 a port just released is not mistaken for a live server', async ()
   const result = await waitForUrl(url, { timeoutMs: 600, intervalMs: 50 });
   assert.equal(result.ok, false, 'cổng đã nhả thì không có server nào ở đó');
   assert.match(result.reason, /không phản hồi/);
+});
+
+// Shell bị giết bằng tín hiệu (hết bộ nhớ chẳng hạn) mà server do nó mở vẫn chạy: `stop()` phải dọn nốt.
+test('stopping cleans up the server even when its shell was killed by a signal', { skip: process.platform === 'win32' }, async () => {
+  const { startDevServer } = await import('../lib/dev-server.mjs');
+  const file = path.join(mkdtempSync(path.join(tmpdir(), 'compass-dev-')), 'pid');
+  const serve = "require('fs').writeFileSync(process.env.PID_FILE, String(process.pid)); setInterval(() => {}, 1000)";
+  process.env.PID_FILE = file;
+  // Shell tự giết chính nó bằng `$$`. Đừng để tiến trình con giết `process.ppid`: shell chết rồi thì ppid là
+  // `systemd --user`, và giết nó là sập cả phiên đăng nhập.
+  const server = startDevServer(`node -e "${serve}" & while [ ! -s "$PID_FILE" ]; do sleep 0.05; done; kill -KILL $$`, process.cwd());
+  const until = async (ok) => { for (let i = 0; i < 400 && !ok(); i += 1) await new Promise((r) => { setTimeout(r, 25); }); return ok(); };
+  assert.ok(await until(() => server.exited), 'shell phải chết trước');
+  const pid = Number(readFileSync(file, 'utf8'));
+  assert.ok(pid > 1, 'pid của server'); // 0 là cả nhóm tiến trình của chính test
+  await withDeadline(server.stop(), 20000, 'server.stop()');
+  const gone = () => { try { process.kill(pid, 0); return false; } catch { return true; } };
+  const ok = await until(gone);
+  if (!ok) process.kill(pid, 'SIGKILL');
+  assert.ok(ok, 'server còn sống');
 });
