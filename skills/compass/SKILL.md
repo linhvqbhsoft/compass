@@ -581,7 +581,8 @@ chỉ trên mẫu. Gate này (CP-109) đặt nhiều nhất một mutant trên m
   trước baseline (cài dependency). `max` mặc định 40, `timeout` (giây, cho cả gate) mặc định 1200.
 - **`link`**: `["node_modules"]` nối thư mục git bỏ qua từ repo thật vào worktree tạm, để config không phải mang
   đường dẫn của máy. Nối sau `setup` và bỏ qua thứ worktree đã có, nên `npm ci` trong `setup` không chạm bản thật.
-  Lệnh test ghi vào thư mục đó thì ghi vào bản thật. Thiếu đích thì gate đỏ.
+  Lệnh test ghi vào thư mục đó thì ghi vào bản thật. Thiếu đích thì gate đỏ. Gói của chính workspace trong
+  `node_modules`, và autoloader của Composer trong `vendor`, trỏ tới worktree tạm chứ không về code thật của repo.
 - **Dòng nào**: dòng thêm hay sửa trong diff của task, trừ file test (`test/`, `tests/`, `__tests__/`,
   `spec/`, tên có `.test.` hay `.spec.`), tài liệu (`.md`, `.json`, `.yml`, `.html`, `.css`…), dòng trống
   và dòng comment. Nhiều hơn `max` thì lấy `max` dòng rải đều theo thứ tự diff, lần nào cũng như nhau.
@@ -1021,12 +1022,14 @@ thật (chạy lại phải dựng dev server và trình duyệt, kể cả khi 
 
 **Chỉ spec hay config đổi thì `check` dùng lại kết quả `test` và `mutation`.** Nó chấm lại log lần trước theo spec
 hiện tại và in một dòng `ℹ Dùng lại …`, khi mọi điều sau còn đúng: suite lần đó xanh, bản ghi và log khớp chữ ký, và
-code của task, lệnh sẽ chạy, file `.env`, gói đã cài (npm, yarn, pnpm, composer) cùng bản Node đều y như lần đó. Không
-gì đổi mà gõ lại `check` thì nó chạy thật. Repo của task là worktree liên kết thì luôn chạy thật, vì mã băm không đọc nó.
+code của task, lệnh sẽ chạy, file `.env`, file git bỏ qua từng cái một (như `main-local.php`), file cạnh script mà lệnh
+gọi trong `.compass/`, gói đã cài (npm, yarn, pnpm, composer) cùng bản Node đều y như lần đó. Không gì đổi mà gõ lại
+`check` thì nó chạy thật. Repo của task là worktree liên kết thì luôn chạy thật, vì mã băm không đọc nó. Code của task,
+hay script đó, có đọc `.compass/`, `.knowledge/` hoặc `spec.md` thì cũng luôn chạy thật: spec đổi là kết quả có thể đổi.
 
-Compass không thấy được: file git bỏ qua (dữ liệu test, build, `.env` nằm trong một thư mục bị bỏ qua), `build/` hay
-`dist/` ở chỗ không có git, một file sửa tay trong `node_modules`, database, dịch vụ ngoài. Đổi một trong các thứ đó **cùng lúc với spec** thì chạy `compass check <id> --fresh`. `compass test <id>` và
-`check --only=<gate>` luôn chạy thật.
+Compass không thấy được: file trong một thư mục bị git bỏ qua (dữ liệu test, build, `.env` ở trong đó), `build/` hay
+`dist/` ở chỗ không có git, một file sửa tay trong `node_modules`, database, dịch vụ ngoài. Đổi một trong các thứ đó
+**cùng lúc với spec** thì chạy `compass check <id> --fresh`. `compass test <id>` và `check --only=<gate>` luôn chạy thật.
 
 ### Config riêng của một task
 

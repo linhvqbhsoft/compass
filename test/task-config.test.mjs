@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { checkCommand } from '../commands/check.mjs';
@@ -189,3 +189,54 @@ test('a mutant limit set by the task itself is named in the gate output and in t
   assert.deepEqual(taskMutationMax(inherited, 'T-1', 'be'), { max: 3, shared: 60 });
   assert.equal(mutantSection([], []), '');
 });
+
+test('a timeout the task sets for itself, and the mutants it left out, are in the brief', () => {
+  const run = (own) => {
+    const root = workspace({ repos: { be: { mutation: LINKED }, fe: {} } }, own && { repos: { be: { mutation: own } } });
+    put(root, 'be/a.cjs', 'module.exports = (a, b) => a > b;\nexports.b = (a) => a > 1;\nexports.c = (a) => a > 2;\n');
+    // Mutant đầu chạy lâu hơn cả ngân sách, nên các mutant sau không tới lượt.
+    put(root, 'be/dep.cjs', "require('dep'); if (require('fs').readFileSync('a.cjs', 'utf8').includes('>= b')) setTimeout(() => {}, 60000); else process.exit(require('./a.cjs')(1, 1) ? 1 : 0);");
+    const { output } = mutationCommand({ cwd: root, taskId: 'T-1' });
+    return { output, limits: taskMutantLimits(root, 'T-1', parseSpec(readFileSync(specPath(root, 'T-1'), 'utf8'))) };
+  };
+  const { output, limits } = run({ timeout: 3 });
+  assert.match(output, /chưa chạy/);
+  assert.equal(limits.length, 1, JSON.stringify(limits));
+  assert.match(mutantSection([], limits), /"timeout" 3 giây[\s\S]*config chung: 1200[\s\S]*3 mutant chưa chạy/);
+  assert.doesNotMatch(mutantSection([], limits), /undefined/);
+});
+
+// PHP và Node đi theo link tới đường dẫn thật. Thứ gì trong thư mục được nối dẫn ngược về repo thì test nạp code
+// thật thay cho bản đã đổi, và mutant nào cũng sống. Mỗi ca là một đường dẫn ngược như vậy.
+const root0 = "const path = require('path'); const real = (p) => path.dirname(require('fs').realpathSync(p));";
+for (const [what, load] of Object.entries({
+  'a workspace package in node_modules': "require('@app/p')",
+  'a command of a workspace package': "require('./node_modules/.bin/p-tool')",
+  'the Composer autoloader': "require(path.resolve(real('vendor/autoload.php'), '../a.cjs'))",
+  'a Composer package that ships a command': "require(path.resolve(real('vendor/bin/unit'), '../../../a.cjs'))",
+  'a Composer path package': "require(path.resolve(real('vendor/acme/local/index.php'), '../../a.cjs'))",
+})) {
+  test(`mutation.link does not lead the tests back to the real code through ${what}`, { skip: process.platform === 'win32' && 'link tới file cần quyền riêng trên Windows' }, () => {
+    const root = workspace({ repos: { be: { mutation: { ...LINKED, link: ['node_modules', 'vendor'] } }, fe: {} } });
+    const link = (to, at) => { mkdirSync(path.dirname(path.join(root, at)), { recursive: true }); symlinkSync(to, path.join(root, at)); };
+    put(root, 'be/.gitignore', 'node_modules\nvendor\n');
+    put(root, 'be/packages/p/index.js', "module.exports = require('../../a.cjs');\n");
+    link('../../packages/p', 'be/node_modules/@app/p');
+    link('../@app/p/index.js', 'be/node_modules/.bin/p-tool');
+    put(root, 'be/vendor/autoload.php', 'x');
+    put(root, 'be/vendor/composer/installed.json', { packages: [{ name: 'acme/unit', bin: ['unit'] }, { name: 'acme/lib' }] });
+    put(root, 'be/vendor/acme/unit/unit', 'x');
+    put(root, 'be/vendor/acme/lib/lib.php', 'x');
+    link('../acme/unit/unit', 'be/vendor/bin/unit');
+    put(root, 'be/packages/local/index.php', 'x');
+    link('../../packages/local', 'be/vendor/acme/local');
+    put(root, 'be/dep.cjs', `require('dep'); ${root0} process.exit(${load}(1, 1) ? 1 : 0);`);
+    const r = mutationCommand({ cwd: root, taskId: 'T-1' });
+    assert.equal(r.exitCode, 0, r.output);
+    const { mutants } = JSON.parse(readFileSync(path.join(root, '.compass/T-1/evidence/repos/be/mutants.json'), 'utf8'));
+    assert.deepEqual(mutants.filter((m) => m.file === 'be/a.cjs').map((m) => m.result), ['killed']);
+    // Repo thật còn nguyên: link vẫn là link, không file nào bị chép đè.
+    assert.ok(lstatSync(path.join(root, 'be/node_modules/@app/p')).isSymbolicLink());
+    assert.ok(existsSync(path.join(root, 'be/vendor/acme/lib/lib.php')));
+  });
+}
