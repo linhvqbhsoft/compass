@@ -7,11 +7,11 @@ import { parseSpec } from '../lib/spec-parser.mjs';
 import { runCommand } from '../lib/test-runner.mjs';
 import { extractRanIds, compareWithSpec, failedIds, silentRunner } from '../lib/test-parser.mjs';
 import { recordSightings, RED_FIRST_TYPES, neverRed, parseExemptions, neverRedLines, LEGACY_NOTE, REJECTED_NOTE } from '../lib/red-first.mjs';
-import { reusableRecord, reuseNote, writeGate } from '../lib/gate-store.mjs';
+import { reusableRecord, reuseNote, selfWrittenOf, writeGate } from '../lib/gate-store.mjs';
 import { hashFile, sha256 } from '../lib/hash.mjs';
 import { pass, fail, hint } from '../lib/report.mjs';
 import { taskSourceHash } from '../lib/task-hash.mjs';
-import { runEnvStamp } from '../lib/run-env.mjs';
+import { readsCompass, runEnvStamp, selfWritten, withoutSelfWritten } from '../lib/run-env.mjs';
 
 // `repo` là tên repo đang chạy (null nếu dự án một repo). `gateRoot` là thư mục
 // gốc — nơi có spec và sổ gate. Lệnh test chạy trong `cwd` của repo, nhưng spec
@@ -142,9 +142,13 @@ function testOnce({ cwd, taskId, repo = null, gateRoot = null, repos = null, reu
     : [{ name: repo, dir: cwd, config: null }];
 
   const lenhCua = (r) => (r.name === null ? null : (cfg.config.repos?.[r.name] ?? null))?.test ?? spec.testCommand ?? cfg.config.test;
-  const env = runEnvStamp(root, taskId, danhSach.map((r) => r.dir));
-  const runKey = env && sha256(JSON.stringify([danhSach.map((r) => [r.name, lenhCua(r), path.relative(root, r.dir)]), env]));
-  const saved = reuse ? savedRun(root, taskId, repo, runKey) : null;
+  const dirs = danhSach.map((r) => r.dir);
+  const commands = danhSach.map(lenhCua);
+  const env = runEnvStamp(root, taskId, dirs, commands);
+  const keyWithout = (own) => env && sha256(JSON.stringify([danhSach.map((r) => [r.name, lenhCua(r), path.relative(root, r.dir)]), withoutSelfWritten(env, own)]));
+  const ownBefore = selfWrittenOf(root, taskId, repo);
+  let saved = reuse ? savedRun(root, taskId, repo, keyWithout(ownBefore)) : null;
+  if (saved && readsCompass(root, dirs, commands)) saved = null;
   if (saved) notes.push(reuseNote(saved.record, taskId, 'output test'));
 
   const phan = [];
@@ -165,6 +169,7 @@ function testOnce({ cwd, taskId, repo = null, gateRoot = null, repos = null, reu
     if (ket.exitCode !== 0 || ket.failure !== null) break;
   }
   if (!saved) run = { ...run, output: phan.join("\n") };
+  const own = saved ? ownBefore : selfWritten(root, env);
   const lenh = danhSach.length === 1
     ? (danhSach[0].name === null ? (spec.testCommand ?? cfg.config.test) : `repo ${danhSach[0].name}`)
     : danhSach.map((r) => r.name).join(", ");
@@ -211,7 +216,8 @@ function testOnce({ cwd, taskId, repo = null, gateRoot = null, repos = null, reu
     suiteExitCode: run.exitCode,
     suiteFailure: run.failure,
     signal: run.signal,
-    runKey,
+    runKey: keyWithout(own),
+    selfWritten: own,
     startedAt: saved ? saved.record.startedAt : new Date(Date.now() - run.durationMs).toISOString(),
     ...(saved ? { reusedAt: new Date().toISOString() } : {}),
     durationMs: run.durationMs,

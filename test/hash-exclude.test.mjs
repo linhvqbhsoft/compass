@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { checkCommand } from '../commands/check.mjs';
 import { doneCommand } from '../commands/done.mjs';
+import { knowledgeCommand } from '../commands/knowledge.mjs';
 import { testCommand } from '../commands/test.mjs';
 import { loadConfig } from '../lib/config.mjs';
 import { hashExcluder, hashExcludeErrors } from '../lib/hash-exclude.mjs';
@@ -225,4 +226,18 @@ test('for a generated file in a scope folder outside any git, the advice is not 
   const text = sourceChangeText(root, 'T-1', before);
   assert.match(text, /notes\/report\.md nằm trong Phạm vi và ngoài mọi repo git.*thu hẹp Phạm vi/);
   assert.doesNotMatch(text, /\.gitignore/);
+});
+
+test('an excluded source file does not make the knowledge docs stale, with a task or without', () => {
+  const root = workspace({ hashExclude: ['tool-index/'] });
+  put(root, 'tool-index/x.js', 'export const x = 1;\n');
+  mkdirSync(path.join(root, '.knowledge'));
+  knowledgeCommand({ cwd: root, sync: true });
+  put(root, 'tool-index/x.js', 'export const x = 22;\nexport const y = 1;\n');
+  for (const taskId of ['T-1', undefined]) {
+    const r = knowledgeCommand({ cwd: root, taskId });
+    assert.equal(r.exitCode, 0, r.output);
+  }
+  put(root, 'be/a.js', 'export const a = 22;\n');
+  assert.equal(knowledgeCommand({ cwd: root, taskId: 'T-1' }).exitCode, 1);
 });

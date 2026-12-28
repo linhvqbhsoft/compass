@@ -291,3 +291,57 @@ test('a repo without git: an .env behind a link at its top still counts', NO_LIN
   symlinkSync(path.join(root, 'real'), path.join(root, '.env.local'));
   assert.ok(runEnvStamp(root, 'T-1', [root]).some((x) => x[0] === '.env.local'));
 });
+
+// Thứ quyết được kết quả mà mã băm không thấy: file cạnh script trong `.compass/`, file git bỏ qua từng cái một, và spec
+// mà chính test đọc.
+const reading = (root, expr) => put(root, 'run.cjs', readFileSync(path.join(root, 'run.cjs'), 'utf8').replace("if (fs.existsSync('red'))", `if (fs.readFileSync(${expr}, 'utf8').includes('BAD'))`));
+test('a file next to a .compass script, and a loose ignored file, force a real run when they change', async () => {
+  const cases = [
+    ['.compass/T-1/scripts/x.json', { test: 'node .compass/T-1/scripts/t.cjs' }],
+    ['main-local.php', {}],
+  ];
+  for (const [rel, config] of cases) {
+    const { root, runs } = project(config);
+    put(root, '.gitignore', '.compass/\n.knowledge/\n*-local.php\n');
+    put(root, '.compass/T-1/scripts/t.cjs', "process.argv[2] = 'suite'; const p = require('path'); if (require('fs').readFileSync(p.join(__dirname, 'x.json'), 'utf8').includes('BAD')) require('fs').writeFileSync('red', ''); require(p.resolve('run.cjs'));");
+    if (rel.endsWith('.php')) reading(root, `'${rel}'`);
+    put(root, rel, 'ok');
+    await check(root);
+    editSpec(root);
+    assert.match((await check(root)).output, /Dùng lại output test/, rel);
+    put(root, rel, 'BAD');
+    editSpec(root);
+    const r = await check(root);
+    assert.equal(runs('suite'), 2, rel);
+    assert.match(r.output, /Gate test FAILED/, rel);
+  }
+});
+
+test('tests or .compass scripts that read the spec are never reused across a spec edit', async () => {
+  const code = project();
+  reading(code.root, "'.compass/T-1/spec.md'");
+  const script = project({ test: 'node .compass/T-1/scripts/t.cjs' });
+  put(script.root, '.compass/T-1/scripts/t.cjs', "process.argv[2] = 'suite'; const p = require('path'); if (require('fs').readFileSync(p.join(__dirname, '../spec.md'), 'utf8').includes('BAD')) require('fs').writeFileSync('red', ''); require(p.resolve('run.cjs'));");
+  for (const { root, runs } of [code, script]) {
+    assert.match((await check(root)).output, /Gate test PASSED/);
+    appendFileSync(path.join(root, '.compass/T-1/spec.md'), '\nBAD\n');
+    assert.match((await check(root)).output, /Gate test FAILED/);
+    assert.equal(runs('suite'), 2);
+  }
+});
+
+test('a comment that names .compass, other tasks, gate data, and a report the suite rewrites keep reuse', async () => {
+  const { root, runs } = project();
+  put(root, '.gitignore', '.compass/\n.knowledge/\nout.xml\n');
+  put(root, 'b.js', '// xem .compass/T-1/data/x.log\nexport {};\n');
+  put(root, 'run.cjs', `${readFileSync(path.join(root, 'run.cjs'), 'utf8')}fs.appendFileSync('out.xml', 'x');\n`);
+  put(root, 'out.xml', 'x');
+  await check(root);
+  put(root, '.compass/T-2/spec.md', 'x');
+  put(root, '.compass/T-1/data/run.log', 'x');
+  for (let i = 0; i < 2; i += 1) {
+    editSpec(root);
+    assert.match((await check(root)).output, /Dùng lại output test/, `lần ${i + 1}`);
+  }
+  assert.equal(runs('suite'), 1);
+});

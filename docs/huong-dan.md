@@ -65,8 +65,8 @@ Gate máy cũ vì code hay config đổi thì `done` tự chạy lại `check` m
 lại khi spec đổi, khi bản ghi bị sửa tay, hay khi task có review mà code đã đổi; `--no-rerun` để tắt hẳn.
 
 Khi chỉ spec hay config đổi, `check` dùng lại kết quả `test` và `mutation` xanh của lần trước, và nói ra điều đó.
-Không gì đổi mà gõ lại `check` thì nó chạy thật. Vừa sửa spec vừa đổi thứ Compass không thấy (database, file git bỏ
-qua, một file sửa tay trong `node_modules`) thì gõ `compass check <id> --fresh`.
+Không gì đổi mà gõ lại `check` thì nó chạy thật. Vừa sửa spec vừa đổi thứ Compass không thấy (database, file
+trong một thư mục git bỏ qua, một file sửa tay trong `node_modules`) thì gõ `compass check <id> --fresh`.
 
 Spec được duyệt một lần. Đổi phần yêu cầu sau khi đã soi thì review không làm lại từ vòng 1: vòng sau là
 vòng `spec-delta`, người soi chỉ xét câu vừa đổi trên code hiện tại và ghi `"specDelta"` (`wording` hay
