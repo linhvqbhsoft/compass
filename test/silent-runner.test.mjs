@@ -90,4 +90,19 @@ test('a redTest that differs only by a time in its name is not another passing t
   const paren = '✔ retry after 500ms (3ms)\n';
   for (const name of ['retry after 100ms (3ms)', 'retry after 100ms', 'retry after']) assert.equal(hasPassingTitle(passingTitles(paren), name, paren), false, name);
   assert.equal(hasPassingTitle(passingTitles(paren), 'retry after 500ms (12ms)', paren), true);
+  // Jest chỉ in thời gian cho test chậm: có khi chỉ dòng đỏ mang ngoặc.
+  const slowRed = ' ✓ a > retry after 2s\n ✕ a > retry after (1.2 s)\n';
+  assert.equal(hasPassingTitle(passingTitles(slowRed), 'a > retry after', slowRed), false);
+  // Không dòng nào in thời gian: tên nêu ra là của chính dòng đỏ.
+  for (const red of ['a > retry after', 'a > retry after 12ms']) {
+    const quiet = ` ✓ a > retry after 2s\n ✕ ${red}\n`;
+    assert.equal(hasPassingTitle(passingTitles(quiet), 'a > retry after', quiet), false, red);
+  }
+  // Dòng bỏ qua của Vitest và Jest cũng không phải dòng xanh: `↓`, `□`, `○ skipped`.
+  for (const line of ['↓ a > retry after', '↓ a > retry after [skipped]', '□ a > retry after', '○ skipped a > retry after']) {
+    const skipped = ` ✓ a > retry after 2s\n ${line}\n`;
+    for (const name of ['a > retry after', 'a > retry after 7ms']) assert.equal(hasPassingTitle(passingTitles(skipped), name, skipped), false, `${line} | ${name}`);
+  }
+  const other = ' ✓ a > retry after 626ms\n ✕ a > retry after close\n';
+  assert.equal(hasPassingTitle(passingTitles(other), 'a > retry after', other), true);
 });
