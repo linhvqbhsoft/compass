@@ -125,7 +125,7 @@ function testTitlesOf(root, taskId) {
     return { ok: false, reason: `không đọc được ${log}. ${run}` };
   }
   if (sha256(text) !== record.outputHash) return { ok: false, reason: `${log} không còn khớp bản ghi đã ký của gate test. ${run}` };
-  return { ok: true, titles: passingTitles(text), log };
+  return { ok: true, titles: passingTitles(text), text, log };
 }
 
 // Dòng ghi chú của lần chạy (repo bị bỏ qua, CP-88) đi cuối output, dù gate xanh hay đỏ.

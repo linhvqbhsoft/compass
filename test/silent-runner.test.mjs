@@ -79,3 +79,15 @@ test('redTest matches a Vitest title whatever its run time says', () => {
   }
   for (const name of ['a.test.ts > T-1-H1 keeps', 'keeps the row', '626ms', '']) assert.equal(hasPassingTitle(titles, name), false, name);
 });
+
+test('a redTest that differs only by a time in its name is not another passing test', () => {
+  const log = ' ✓ a > retry after 100ms\n ✕ a > retry after 500ms\n';
+  assert.equal(hasPassingTitle(passingTitles(log), 'a > retry after 500ms', log), false);
+  const two = ' ✓ a > waits 100ms\n ✓ a > waits 200ms\n';
+  assert.equal(hasPassingTitle(passingTitles(two), 'a > waits 500ms', two), false);
+  assert.equal(hasPassingTitle(passingTitles(two), 'a > waits 200ms', two), true);
+  // Runner in thời gian trong ngoặc: `500ms` ngoài ngoặc là tên, ở phía người soi hay phía log.
+  const paren = '✔ retry after 500ms (3ms)\n';
+  for (const name of ['retry after 100ms (3ms)', 'retry after 100ms', 'retry after']) assert.equal(hasPassingTitle(passingTitles(paren), name, paren), false, name);
+  assert.equal(hasPassingTitle(passingTitles(paren), 'retry after 500ms (12ms)', paren), true);
+});
